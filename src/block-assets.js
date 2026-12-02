@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { litMaterial } from './daylight-material.js';
 import { blockShade } from './block-appearance.js';
 import { BLOCK_TYPES, blockFaceTexture } from './block-types.js';
 import { texturePixels, textureHasAlpha } from './block-textures.js';
 import { itemBlock } from './block-shapes.js';
 import { faceUv, shapeQuads } from './shape-mesh.js';
+import { tintTexture } from './biome-terrain.js';
 let assets;
 export function getBlockAssets(anisotropy = 1) {
   if (!assets) {
@@ -55,13 +57,34 @@ export function getFaceTexture(id) {
   return faceTextures.get(id);
 }
 export function getFaceMaterial(id) {
-  if (!faceMaterials.has(id)) faceMaterials.set(id, new THREE.MeshBasicMaterial({
-    map: getFaceTexture(id), vertexColors: true, depthTest: true, depthWrite: true, fog: true,
+  if (!faceMaterials.has(id)) {
+    const material = new THREE.MeshBasicMaterial({
+    // Self-lit textures keep their full brightness without adding world lights.
+    map: getFaceTexture(id), vertexColors: BLOCK_TYPES.get(id)?.lightEmission !== 15, depthTest: true, depthWrite: true, fog: true,
     // Binary cutouts discard clear pixels before depth writes. Front-side
     // culling avoids coplanar opposing leaf/mixed-block faces fighting.
     alphaTest: textureHasAlpha(id) ? .5 : 0, transparent: false, side: THREE.FrontSide,
+    ...(/^(carrot|wheat|potato)\.stage\.|\.stem\.|\.sapling$|^short\.grass$|^tall\.grass\.|^fire$|^sugar\.cane$|^vine$/.test(id)
+      || BLOCK_TYPES.get(id)?.tags.includes('small.flowers') ? { side: THREE.DoubleSide } : {}),
     ...(id === 'water' ? { transparent: true, opacity: .52, depthWrite: false, side: THREE.DoubleSide } : {}),
-  }));
+    ...(BLOCK_TYPES.get(id)?.renderMode === 'blend' ? { transparent: true, alphaTest: 0, depthWrite: false } : {}),
+    });
+    if (!BLOCK_TYPES.get(id)?.lightEmission && id !== 'torch.placed' && id !== 'pumpkin.lit.front') litMaterial(material);
+    if (tintTexture(id)) {
+      const compile=material.onBeforeCompile;
+      material.defaultAttributeValues={...material.defaultAttributeValues,biomeTint:[1,1,1]};
+      material.customProgramCacheKey=()=>`voxel-light-biome-${id==='grass.side'?'side':'full'}`;
+      material.onBeforeCompile=shader=>{
+        compile(shader);
+        shader.vertexShader='attribute vec3 biomeTint; varying vec3 vBiomeTint;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>','#include <begin_vertex>\nvBiomeTint = biomeTint;');
+        const mask=id==='grass.side' ? 'if (diffuseColor.g > max(diffuseColor.r, diffuseColor.b)) ' : '';
+        shader.fragmentShader='varying vec3 vBiomeTint;\n'+shader.fragmentShader.replace(
+          '#include <map_fragment>',`#include <map_fragment>\n${mask}diffuseColor.rgb *= vBiomeTint;`);
+      };
+    }
+    faceMaterials.set(id, material);
+  }
   return faceMaterials.get(id);
 }
 export function getBlockMaterials(id = 'dirt') {

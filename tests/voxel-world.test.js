@@ -179,7 +179,8 @@ test('chunk renderer culls behind-camera chunks and loads all three distance LOD
   const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 200);
   camera.position.set(0.5, 1.8, 0.5);
   camera.lookAt(0.5, 0, -15);
-  chunks.update(camera);
+  for (let frame=0;frame<100 && chunks.pendingWork;frame++) chunks.update(camera);
+  assert.equal(chunks.pendingWork,false);
   assert.ok(chunks.stats.visibleChunks > 0);
   assert.ok(chunks.stats.lods.every(count => count > 0));
   assert.equal(chunks.chunks.has('0,2'), false, 'Behind-camera chunks are not even meshed');

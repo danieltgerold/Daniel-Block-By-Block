@@ -1,3 +1,4 @@
+import { WOOD_FAMILIES } from './wood-families.js';
 export const SMELTING = new Map(), FUELS = new Map();
 export const registerSmelting = recipe => {
   if (!recipe.id || !recipe.input || !recipe.output || !Number.isSafeInteger(recipe.count) || recipe.count < 1 || !Number.isSafeInteger(recipe.ticks) || recipe.ticks < 1) throw new Error('Invalid smelting recipe');
@@ -6,12 +7,17 @@ export const registerSmelting = recipe => {
 export const registerFuel = (id, ticks) => { if (!Number.isSafeInteger(ticks) || ticks <= 0) throw new Error('Invalid fuel duration'); FUELS.set(id, ticks); };
 registerSmelting({ id: 'sand.glass', input: 'sand', output: 'glass', count: 1, ticks: 200, name: 'Glass' });
 registerSmelting({ id: 'porkchop.cooked', input: 'raw.porkchop', output: 'cooked.porkchop', count: 1, ticks: 200, name: 'Cooked Porkchop' });
-for(const [input,output] of [['iron.ore','iron.ingot'],['gold.ore','gold.ingot'],['cobblestone','stone'],['stone.bricks','cracked.stone.bricks']])
+registerSmelting({id:'chicken.cooked',input:'raw.chicken',output:'cooked.chicken',count:1,ticks:200});
+registerSmelting({id:'cactus.dye',input:'cactus',output:'green.dye',count:1,ticks:200});
+for(const [input,output] of [['iron.ore','iron.ingot'],['gold.ore','gold.ingot'],['cobblestone','stone'],['stone.bricks','cracked.stone.bricks'],
+  ['potato','baked.potato'],['raw.beef','steak'],['raw.mutton','cooked.mutton'],['netherrack','nether.brick'],['nether.bricks','cracked.nether.bricks']])
   registerSmelting({id:`${input}.smelt`,input,output,count:1,ticks:200});
 registerFuel('coal',1600);
-for (const wood of ['oak', 'pine']) {
-  for (const part of ['log', 'planks', 'fence', 'stairs']) registerFuel(`${wood}.${part}`, 300);
+registerFuel('lava.bucket',20000);
+for (const [wood] of WOOD_FAMILIES) {
+  for (const part of ['log','wood','stripped.log','stripped.wood','planks','fence','fence.gate','stairs','trapdoor']) registerFuel(`${wood}.${part}`, 300);
   registerFuel(`${wood}.door`, 200); registerFuel(`${wood}.slab`, 150);
+  registerFuel(`${wood}.sign`, 300); registerFuel(`${wood}.hanging.sign`, 300);
 }
 registerFuel('crafting.table', 300); registerFuel('stick', 100);
 export class FurnaceEntity {
@@ -37,7 +43,8 @@ export class FurnaceEntity {
     this.recipeId = recipe?.id ?? null;
     if (!this.burnTime && valid && FUELS.has(this.slots[1]?.id)) {
       this.burnDuration = this.burnTime = FUELS.get(this.slots[1].id);
-      if (!--this.slots[1].count) this.slots[1] = null;
+      const remainder = this.slots[1].id === 'lava.bucket' ? { id: 'bucket', count: 1 } : null;
+      if (!--this.slots[1].count) this.slots[1] = remainder;
       slotsChanged = true;
     }
     if (!valid) this.cookTime = 0;

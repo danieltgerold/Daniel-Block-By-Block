@@ -1,11 +1,10 @@
 node_modules/
 dist/
 tmp/
+.env.local
 
-# Gradle / Java core
 .gradle/
 build/
 **/build/
-# Browser test output
 test-results/
 playwright-report/

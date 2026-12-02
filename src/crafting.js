@@ -1,5 +1,5 @@
 import { RECIPES, ingredientMatches, recipeLayout } from './recipes.js';
-import { sameStack } from './stack-data.js';
+import { sameStack, stackKey } from './stack-data.js';
 const copy = stack => stack ? { ...stack } : null;
 // Only explicit storage indices participate; armor/offhand are never book supplies.
 export function insertItemStacks(slots, indices, stack, items) {
@@ -22,7 +22,7 @@ export class CraftingSession {
   get grid() { return this.indices.map(i => this.inventory.slots[i]); }
   get output() { return this.result ? { ...this.result.recipe.output } : null; }
   refresh() {
-    const key = `${this.active}:${this.size}:` + this.grid.map(s => s ? `${s.id}:${s.count}` : '').join('|');
+    const key = `${this.active}:${this.size}:` + this.grid.map(s => s ? `${stackKey(s)}:${s.count}` : '').join('|');
     if (key === this.signature) return;
     this.signature = key; this.result = this.active ? this.registry.match(this.grid, this.size, this.items) : null;
   }
@@ -55,12 +55,12 @@ export class CraftingSession {
       const slots = this.inventory.slots.map(copy); let cursor = copy(this.inventory.cursor);
       if (destination === 'inventory') { if (insert(slots, this.storage, output, this.items)) break; }
       else if (destination === 'cursor') {
-        if (cursor && cursor.id !== output.id || (cursor?.count ?? 0) + output.count > cap) break;
-        cursor = { id: output.id, count: (cursor?.count ?? 0) + output.count };
+        if (cursor && !sameStack(cursor, output) || (cursor?.count ?? 0) + output.count > cap) break;
+        cursor = { ...output, count: (cursor?.count ?? 0) + output.count };
       } else if (destination === 'slot') {
         if (!this.inventory.accepts(slot, output.id) || this.indices.includes(slot)) break;
-        const at = slots[slot]; if (at && at.id !== output.id || (at?.count ?? 0) + output.count > cap) break;
-        slots[slot] = { id: output.id, count: (at?.count ?? 0) + output.count };
+        const at = slots[slot]; if (at && !sameStack(at, output) || (at?.count ?? 0) + output.count > cap) break;
+        slots[slot] = { ...output, count: (at?.count ?? 0) + output.count };
       } else if (destination !== 'drop') break;
       for (const input of match.consume) {
         const at = this.start + input.index; slots[at].count -= input.count;
@@ -111,13 +111,19 @@ export class CraftingSession {
         const slots = this.inventory.slots.map(copy), oldGrid = this.indices.map(i => copy(slots[i]));
         for (const i of this.indices) slots[i] = null;
         for (const target of assignment) {
-          let need = target.count;
-          for (const stack of oldGrid) if (stack?.id === target.id && need) { const n = Math.min(need, stack.count); stack.count -= n; need -= n; }
-          for (const i of this.storage) if (slots[i]?.id === target.id && need) {
-            const n = Math.min(need, slots[i].count); slots[i].count -= n; need -= n; if (!slots[i].count) slots[i] = null;
+          let need = target.count, placed = null;
+          const collect = stack => {
+            if (!need || stack?.id !== target.id || placed && !sameStack(placed, stack)) return;
+            placed ??= copy(stack);
+            const n = Math.min(need, stack.count); stack.count -= n; need -= n;
+          };
+          for (const stack of oldGrid) collect(stack);
+          for (const i of this.storage) {
+            collect(slots[i]);
+            if (slots[i]?.count === 0) slots[i] = null;
           }
           if (need) return null;
-          slots[this.start + target.index] = { id: target.id, count: target.count };
+          slots[this.start + target.index] = { ...placed, count: target.count };
         }
         for (const stack of oldGrid) if (stack?.count && insert(slots, this.storage, stack, this.items)) return null;
         return slots;

@@ -52,7 +52,7 @@ test('actual ground travel, swimming and jumps charge once; hunger gates sprint,
 });
 
 function eatingFixture(id='raw.porkchop') {
-  const w=new VoxelWorld({depth:3}),c=new MovementController(w);c.teleport({x:.5,y:0,z:2.5});c.vitals.hunger=10;c.vitals.saturation=1;c.inventory.slots[0]=stack(id,2);
+  const w=new VoxelWorld({depth:3}),c=new MovementController(w);c.teleport({x:.5,y:0,z:2.5});c.vitals.hunger=10;c.vitals.saturation=1;c.inventory.insert(id,2,[0]);
   const placement=new BlockPlacement({controller:c,world:w,getAim:()=>({yaw:0,pitch:0}),canInteract:()=>true});
   c.onTick=()=>placement.tick();return {w,c,placement};
 }
@@ -122,6 +122,6 @@ test('HUD full/half/empty icons, developer saturation, food motion and death/men
   c.vitals.health=3;hud.updateVitals(c,'playing');const icons=hud.vitalRows.get('health').icons;assert.deepEqual(icons.slice(0,3).map(i=>i.dataset.fill),['2','1','0']);assert.equal(hud.saturation.hidden,true);
   c.enableDeveloperMode();hud.updateVitals(c,'playing');assert.equal(hud.saturation.hidden,false);assert.match(hud.saturation.textContent,/Saturation: 5.0/);
   c.setGameMode('creative');hud.updateVitals(c,'playing');assert.equal(hud.survival.hidden,true);
-  const hand=createEmptyHand();c.inventory.slots[0]=stack('raw.porkchop');updateEmptyHand(hand,{swingActive:false,equipHeight:1},c.inventory);const rest=hand.itemHands[0].matrix.clone();updateEmptyHand(hand,{swingActive:false,equipHeight:1,eating:true,eatAge:10},c.inventory);assert.equal(hand.itemHands[0].matrix.equals(rest),false);updateEmptyHand(hand,{swingActive:false,equipHeight:1,eating:false},c.inventory);assert.equal(hand.itemHands[0].matrix.equals(rest),true);
+  const hand=createEmptyHand();c.inventory.slots[0]=stack('raw.porkchop');updateEmptyHand(hand,{swingActive:false,equipHeight:1},c.inventory);const rest=hand.mainItem.matrix.clone();updateEmptyHand(hand,{swingActive:false,equipHeight:1,eating:true,eatAge:10},c.inventory);assert.equal(hand.mainItem.matrix.equals(rest),false);updateEmptyHand(hand,{swingActive:false,equipHeight:1,eating:false},c.inventory);assert.equal(hand.mainItem.matrix.equals(rest),true);
   c.onDeath=()=>ui.showDeath();c.vitals.health=0;c.die();assert.equal(ui.mode,'death');ui.pause();assert.equal(ui.mode,'death');ui.openInventory();assert.equal(ui.mode,'death');ui.respawn();assert.equal(ui.mode,'ready');assert.equal(c.vitals.health,20);
 });

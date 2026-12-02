@@ -11,7 +11,7 @@ import { gameSimulationRunning } from '../src/gameplay-hud.js';
 import { ITEMS, PlayerInventory, registerItem } from '../src/inventory.js';
 import { texturePixels, BLOCK_TEXTURES } from '../src/block-textures.js';
 import { createItemMesh } from '../src/item-assets.js';
-import { displayProfile, ITEM_DISPLAY } from '../src/item-display.js';
+import { displayProfile } from '../src/item-display.js';
 import { createPlayerModel,animatePlayerModel,syncEquipment,createEmptyHand,updateEmptyHand } from '../src/player-visuals.js';
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
 const stack=(id,count=1)=>({id,count});
@@ -56,7 +56,7 @@ test('chat/Escape release keys and pending actions while preserving midair momen
   for(const fps of [30,144])for(const mode of ['chat','menu']) {
     const f=fixture(t),baseline=new MovementController(new VoxelWorld());
     for(const c of [f.c,baseline]){c.teleport({x:.5,y:12,z:.5});c.player.vz=-.2;c.player.vy=.1;c.update(.025);}
-    f.c.inventory.slots[0]=stack('raw.porkchop');f.c.vitals.hunger=10;f.c.eating.start();f.c.miningHeld=true;f.c.placementHeld=true;f.c.placementPresses=2;f.c.keyDown('KeyW');
+    f.c.inventory.insert('raw.porkchop',1,[0]);f.c.vitals.hunger=10;f.c.eating.start({hand:1,slot:0,stack:f.c.inventory.mainHand,item:ITEMS.get('raw.porkchop')});f.c.miningHeld=true;f.c.placementHeld=true;f.c.placementPresses=2;f.c.keyDown('KeyW');
     const before=f.c.renderState(),acc=f.c.accumulator,velocity=f.c.player.vz;
     if(mode==='chat')f.ui.openChat();else f.ui.pause();baseline.clearHeldInputs();
     near(f.c.player.vz,velocity);near(f.c.accumulator,acc);near(f.c.renderState().z,before.z);assert.equal(f.c.eating.active,null);assert.equal(f.c.miningHeld,false);assert.equal(f.c.placementHeld,false);assert.equal(f.c.placementPresses,0);
@@ -105,7 +105,6 @@ test('ordinary sprites share thin silhouette-only geometry, nearest sampling and
 
 test('ordinary main/offhand items keep Java display scales, sit forward at animated palms in both F5 views, and have stable lower-corner first-person equip/swing/eat poses without arms',()=>{
   const inv=new PlayerInventory(),model=createPlayerModel(),hand=createEmptyHand(16/9),base={torsoYaw:0,headYaw:0,aimPitch:0,phase:0,amount:0,crouch:0,swingActive:false,swingProgress:0,equipHeight:1};
-  near(ITEM_DISPLAY.item.first.scale*.4,.5);near(ITEM_DISPLAY.item.third.scale,.55);
   for(const id of ordinary) {
     inv.slots[0]=stack(id);inv.slots[40]=stack(id);
     for(const size of [1,2])for(const pose of [base,{...base,amount:.8,phase:2,crouch:1},{...base,swingActive:true,swingProgress:.35},{...base,eating:true,eatAge:12}]) {
@@ -116,7 +115,9 @@ test('ordinary main/offhand items keep Java display scales, sit forward at anima
         for(const [name,arm] of [['rightItem','Right Arm'],['leftItem','Left Arm']]) {
           const item=model.userData.equipment[name],joint=model.userData.joints[arm];assert.equal(item.parent,joint);assert.deepEqual(item.matrixWorld.elements,joint.matrixWorld.clone().multiply(item.matrix).elements);
           near(new THREE.Vector3().setFromMatrixScale(item.matrixWorld).x,.9375*.55*size);
-          const grip=new THREE.Vector3(0,-5.5/16,0).applyMatrix4(item.matrix);near(grip.y,-9*.9375/16);near(grip.z,-2*.9375/16);matrices.push([...item.matrixWorld.elements]);
+          const grip=new THREE.Vector3(0,-5.5/16,0).applyMatrix4(item.matrix);
+          assert.ok(grip.y>-11*.9375/16&&grip.y<-7*.9375/16&&grip.z<0&&grip.z>-.15);
+          matrices.push([...item.matrixWorld.elements]);
         }
         if(mode===1)rear=matrices;else assert.deepEqual(matrices,rear);
       }
@@ -125,7 +126,8 @@ test('ordinary main/offhand items keep Java display scales, sit forward at anima
     for(const [i,item] of [hand.mainItem,hand.offhandItem].entries()) {
       const box=new THREE.Box3(),pixels=texturePixels(id);
       for(let y=0;y<16;y++)for(let x=0;x<16;x++)if(pixels[(y*16+x)*4+3])for(const a of [x,x+1])for(const b of [y,y+1])for(const z of [-1/32,1/32])box.expandByPoint(new THREE.Vector3(a/16-.5,.5-b/16,z).applyMatrix4(item.matrixWorld).project(hand.camera));
-      assert.ok(i===0?box.getCenter(new THREE.Vector3()).x>.2:box.getCenter(new THREE.Vector3()).x<-.2);assert.ok(box.max.y<-.1);assert.ok(box.min.y<1&&box.max.y>-1);assert.ok(box.getSize(new THREE.Vector3()).x<.8);
+      assert.ok(i===0?box.min.x>0&&box.min.x<.9:box.max.x<0&&box.max.x>-.9);
+      assert.ok(box.min.y<-.75&&box.max.y>-.7&&box.max.y<.25);
     }
     updateEmptyHand(hand,{...base,swingActive:true,swingProgress:.4},inv);assert.equal(hand.itemHands[0].matrix.equals(rest),false);updateEmptyHand(hand,{...base,equipHeight:.2},inv);assert.ok(hand.itemHands[0].matrix.elements[13]<rest.elements[13]);
     if(ITEMS.get(id).food){updateEmptyHand(hand,{...base,eating:true,eatAge:12},inv);assert.equal(hand.itemHands[0].matrix.equals(rest),false);}

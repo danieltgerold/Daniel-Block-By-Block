@@ -49,7 +49,7 @@ public final class BlockGeometry {
     }
 
     private static double[][] localBoxes(BlockDefinition definition, BlockState state, QueryKind kind, int mask) {
-        if (!definition.solid) return new double[0][];
+        if (!definition.solid && kind == QueryKind.COLLISION) return new double[0][];
         return switch (definition.shape) {
             case SLAB -> slab(state);
             case STAIRS -> stairs(state);
@@ -59,6 +59,31 @@ public final class BlockGeometry {
             case FARMLAND -> new double[][] {{0, 0, 0, 1, 15.0 / 16, 1}};
             case CUBE -> cube();
             case FLUID -> new double[0][];
+            case CACTUS -> new double[][] {{1.0/16,0,1.0/16,15.0/16,kind==QueryKind.COLLISION ? 15.0/16 : 1,15.0/16}};
+            case SNOW -> kind==QueryKind.COLLISION ? new double[0][] : new double[][] {{0,0,0,1,1.0/8,1}};
+            case PLANT -> new double[][] {definition.hasTag("small.flowers") ? new double[]{.25,0,.25,.75,.75,.75}
+                : definition.id.equals("tall.grass") ? new double[]{.125,0,.125,.875,state.half.equals("upper") ? 13.0/16 : 1,.875}
+                : new double[]{.14,0,.14,.86,definition.id.equals("sugar.cane")?1:.8,.86}};
+            case COCOA -> cocoa(state);
+            case VINE -> switch (state.facing) {
+                case "east" -> new double[][] {{0,0,0,.035,1,1}};
+                case "west" -> new double[][] {{.965,0,0,1,1,1}};
+                case "south" -> new double[][] {{0,0,0,1,1,.035}};
+                default -> new double[][] {{0,0,.965,1,1,1}};
+            };
+        };
+    }
+
+    private static double[][] cocoa(BlockState state) {
+        int age = state.type.isEmpty() ? 0 : Integer.parseInt(state.type);
+        int w=4+age*2,h=5+age*2;
+        double left=(8-w/2.0)/16,right=(8+w/2.0)/16,back=(15-w)/16.0,front=15.0/16;
+        double low=(12-h)/16.0,high=12.0/16;
+        return switch (state.facing) {
+            case "north" -> new double[][] {{left,low,1-front,right,high,1-back}};
+            case "east" -> new double[][] {{back,low,left,front,high,right}};
+            case "west" -> new double[][] {{1-front,low,left,1-back,high,right}};
+            default -> new double[][] {{left,low,back,right,high,front}};
         };
     }
 

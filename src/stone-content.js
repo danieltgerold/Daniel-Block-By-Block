@@ -19,5 +19,5 @@ export function registerStoneContent(register) {
   }
   register({id:'farmland',name:'Farmland',color:'#8d613d',faces:{top:'farmland.dry',side:'dirt',bottom:'dirt'},particleTexture:'dirt',
     collisionShape:'farmland',opaque:false,hardness:.6,preferredTool:'shovel',requiresTool:false,breakTicks:18,breakTime:.9,
-    defaultState:{moisture:0,dryTicks:0},behavior:farmlandBehavior,drops:[{id:'dirt',count:1}],creativeCategory:'nature'});
+    defaultState:{moisture:0},behavior:farmlandBehavior,drops:[{id:'dirt',count:1}],creativeCategory:'nature'});
 }

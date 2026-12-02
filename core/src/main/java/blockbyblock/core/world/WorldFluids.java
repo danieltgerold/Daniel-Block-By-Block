@@ -15,7 +15,7 @@ public final class WorldFluids {
         }
     }
 
-    private static double waterHeight(WorldBlock b) { return b.falling ? 1 : (8 - b.level) / 9.0; }
+    private static double waterHeight(WorldBlock b) { return b.generatedWater || b.falling ? 1 : (8 - b.level) / 9.0; }
 
     private static Sample current(WorldStorage storage, WorldBlock b) {
         int level = b.falling ? 0 : b.level;
@@ -42,8 +42,11 @@ public final class WorldFluids {
         double sz = Math.ceil(max[2]) - Math.floor(min[2]);
         double volume = (Math.ceil(max[0]) - Math.floor(min[0]))
             * (Math.ceil(max[1]) - Math.floor(min[1])) * (Math.ceil(max[2]) - Math.floor(min[2]));
-        if (!(volume < 512 && sx > 0 && sy > 0 && sz > 0 && sx <= 512 && sy <= 512 && sz <= 512))
-            return storage.indexedEdits(WorldStorage.Index.WATERS, min, max);
+        if (!(volume < 512 && sx > 0 && sy > 0 && sz > 0 && sx <= 512 && sy <= 512 && sz <= 512)) {
+            var result=storage.indexedEdits(WorldStorage.Index.WATERS,min,max);
+            result.addAll(storage.generatedWaters(min,max));
+            return result;
+        }
         // Unit increments must advance in double precision on every enumerated axis.
         for (int axis = 0; axis < 3; axis++)
             if (!WorldStorage.safe(Math.floor(min[axis])) || !WorldStorage.safe(Math.ceil(max[axis])))
@@ -74,6 +77,18 @@ public final class WorldFluids {
     static boolean touchesPath(WorldStorage storage, double[] from, double[] to, double half, double height) {
         double[] min = {Math.min(from[0], to[0]) - half, Math.min(from[1], to[1]), Math.min(from[2], to[2]) - half};
         double[] max = {Math.max(from[0], to[0]) + half, Math.max(from[1], to[1]) + height, Math.max(from[2], to[2]) + half};
+        double distance=Math.max(Math.abs(to[0]-from[0]),Math.abs(to[2]-from[2]));
+        if (storage.generator!=null && min[1]<storage.topY && max[1]>=1 && distance>16 && WorldStorage.safe(Math.ceil(distance/16))) {
+            double parts=Math.ceil(distance/16);
+            double[] start=from;
+            for (long i=1;i<=parts;i++) {
+                double[] end=new double[3];
+                for (int axis=0;axis<3;axis++) end[axis]=from[axis]+(to[axis]-from[axis])*(i/parts);
+                if (touchesPath(storage,start,end,half,height)) return true;
+                start=end;
+            }
+            return false;
+        }
         for (WorldBlock b : candidates(storage, min, max)) if (touches(b, from, to, half, height)) return true;
         return false;
     }

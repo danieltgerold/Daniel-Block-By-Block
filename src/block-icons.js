@@ -3,6 +3,7 @@ import { BLOCK_TEXTURES, paletteAlpha } from './block-textures.js';
 import { shaded } from './block-appearance.js';
 import { itemBlock } from './block-shapes.js';
 import { faceUv, shapeQuads } from './shape-mesh.js';
+import { dyedLeatherPalette, validDyeColor } from './dye-colors.js';
 const icons = new Map();
 function pixelPaths(tile, shade) {
   const paths = tile.palette.map(() => '');
@@ -13,19 +14,22 @@ function pixelPaths(tile, shade) {
   }
   return paths.map((d, i) => d && paletteAlpha(tile.palette[i]) ? `<path fill="${shaded(tile.palette[i].slice(0, 7), shade)}" d="${d}"/>` : '').join('');
 }
-export function textureIcon(id) {
-  const key = `flat:${id}`; if (icons.has(key)) return icons.get(key);
+export function textureIcon(id, leatherColor) {
+  const dyed = id.startsWith('leather.') && validDyeColor(leatherColor);
+  const key = `flat:${id}:${dyed ? leatherColor : ''}`; if (icons.has(key)) return icons.get(key);
   const tile = BLOCK_TEXTURES.get(id); if (!tile) return null;
-  const paths = tile.palette.map(() => '');
+  const palette = dyed ? [tile.palette[0], ...dyedLeatherPalette(tile.palette.slice(1), leatherColor)] : tile.palette;
+  const paths = palette.map(() => '');
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) paths[tile.indices[y * 16 + x]] += `M${x} ${y}h1v1h-1z`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">${paths.map((d, i) => paletteAlpha(tile.palette[i]) ? `<path fill="${tile.palette[i]}" d="${d}"/>` : '').join('')}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">${paths.map((d, i) => paletteAlpha(palette[i]) ? `<path fill="${palette[i]}" d="${d}"/>` : '').join('')}</svg>`;
   const icon = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`; icons.set(key, icon); return icon;
 }
 export function blockIcon(id) {
   if (icons.has(id)) return icons.get(id);
-  if (!BLOCK_TYPES.has(id)) return null;
-  if (BLOCK_TYPES.get(id).itemTexture) return textureIcon(BLOCK_TYPES.get(id).itemTexture);
-  if (BLOCK_TYPES.get(id).collisionShape !== 'cube') {
+  const definition = BLOCK_TYPES.get(id);
+  if (!definition) return null;
+  if (definition.itemTexture) return textureIcon(definition.itemTexture);
+  if (definition.collisionShape !== 'cube') {
     const block = itemBlock(id), door = block.definition.collisionShape === 'door';
     const parts = door ? [block, { ...block, state: { ...block.state, half: 'upper' } }] : [block];
     const project = p => [32 + (p[0] - p[2]) * 29, 3 + (p[0] + p[2]) * 15 + (1 - p[1]) * 29];
@@ -51,8 +55,9 @@ export function blockIcon(id) {
     [0, -1, '1.8125 .9375 0 1.8125 3 18', .82],
     [2, 1, '1.8125 -.9375 0 1.8125 32 33', .71],
   ];
+  const iconState = definition.iconState ?? definition.itemState;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 66" shape-rendering="crispEdges">${faces.map(([axis, sign, matrix, shade]) => {
-    const tile = BLOCK_TEXTURES.get(blockFaceTexture(id, axis, sign, BLOCK_TYPES.get(id).itemState)); if (!tile) return '';
+    const tile = BLOCK_TEXTURES.get(blockFaceTexture(id, axis, sign, iconState)); if (!tile) return '';
     const paths = tile.palette.map(() => '');
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16;) {
       const color = tile.indices[y * 16 + x]; let w = 1;

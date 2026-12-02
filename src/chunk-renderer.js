@@ -5,197 +5,371 @@ import { getFaceMaterial } from './block-assets.js';
 import { buildWaterMesh } from './fluid-mesh.js';
 import { BLOCK_TYPES } from './block-types.js';
 import { blockOpaque } from './block-shapes.js';
+import { terrainMaterial, terrainTile, waterMaterial } from './terrain-materials.js';
+
+const geometryAttributes=[['position','positions',3],['normal','normals',3],['uv','uvs',2],
+  ['color','colors',3],['voxelLight','lights',2],['biomeTint','tints',3]];
+const disposeMesh=mesh=>{mesh.removeFromParent();mesh.geometry.dispose();};
+
+function attributesFor(data) {
+  const attributes={};
+  for (const [attr,field,size] of geometryAttributes) if (data[field]) {
+    attributes[attr]=new THREE.Float32BufferAttribute(data[field],size);
+  }
+  return attributes;
+}
+
+function chunkMesh(attributes,indices,material,cx,cz) {
+  const geometry=new THREE.BufferGeometry();
+  for (const [name,attribute] of Object.entries(attributes)) geometry.setAttribute(name,attribute);
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  const mesh=new THREE.Mesh(geometry,material);
+  mesh.position.set(cx*CHUNK_SIZE,0,cz*CHUNK_SIZE);
+  return mesh;
+}
 
 export class ChunkRenderer {
-  constructor(world, scene, material, { viewDistance = 160, buildsPerFrame = 4, waterBuildsPerFrame = 2, waterMillisecondsPerFrame = 4 } = {}) {
-    this.world = world;
-    this.scene = scene;
-    this.material = material;
-    this.viewDistance = viewDistance;
-    this.buildsPerFrame = buildsPerFrame;
-    this.waterBuildsPerFrame = waterBuildsPerFrame; this.waterMillisecondsPerFrame = waterMillisecondsPerFrame; this.frame = 0;
-    this.chunks = new Map();
-    this.frustum = new THREE.Frustum();
-    this.projectionView = new THREE.Matrix4();
-    this.lastProjectionView = new THREE.Matrix4(); this.needsVisibilityUpdate = true; this.pendingWork = true;
-    this.terrainLayers = world.layers; this.terrainBaseY = world.baseY;
-    this.box = new THREE.Box3();
-    this.stats = { visibleChunks: 0, visibleQuads: 0, loadedChunks: 0, lods: [0, 0, 0] };
-    this.unsubscribe = world.subscribe(change => this.worldChanged(change));
+  constructor(world, scene, material, {viewDistance=160, buildsPerFrame=4, terrainMillisecondsPerFrame=5,
+    waterBuildsPerFrame=2, maxUploadBytes=1024*1024}={}) {
+    Object.assign(this,{world,scene,viewDistance,buildsPerFrame,waterBuildsPerFrame,maxUploadBytes});
+    this.workMilliseconds=terrainMillisecondsPerFrame;
+    this.frame=0;
+    this.chunks=new Map();
+    this.candidates=new Map();
+    this.visibleCandidates=[];
+    this.frustum=new THREE.Frustum();
+    this.projectionView=new THREE.Matrix4();
+    this.lastProjectionView=new THREE.Matrix4();
+    this.needsCulling=true;
+    this.pendingWork=true;
+    this.terrainLayers=world.layers;
+    this.terrainBaseY=world.baseY;
+    this.stats={visibleChunks:0,visibleQuads:0,loadedChunks:0,lods:[0,0,0],
+      drawCalls:{opaque:0,cutout:0,blend:0},processingMs:0,uploadBytes:0};
+    this.unsubscribe=world.subscribe(change=>this.worldChanged(change));
   }
 
-  affectedChunks(x, z, corners = false) {
-    const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE), dx = x - cx * CHUNK_SIZE, dz = z - cz * CHUNK_SIZE;
-    const xs = [cx], zs = [cz]; if (dx === 0) xs.push(cx - 1); if (dx === 15) xs.push(cx + 1);
-    if (dz === 0) zs.push(cz - 1); if (dz === 15) zs.push(cz + 1);
-    return xs.flatMap(a => zs.filter(b => corners || a === cx || b === cz).map(b => [a, b]));
+  affectedChunks(x,z,corners=false) {
+    const cx=Math.floor(x/CHUNK_SIZE),cz=Math.floor(z/CHUNK_SIZE),dx=x-cx*CHUNK_SIZE,dz=z-cz*CHUNK_SIZE;
+    const xs=[cx],zs=[cz];
+    if (dx===0) xs.push(cx-1); if (dx===15) xs.push(cx+1);
+    if (dz===0) zs.push(cz-1); if (dz===15) zs.push(cz+1);
+    return xs.flatMap(a=>zs.filter(b=>corners || a===cx || b===cz).map(b=>[a,b]));
   }
+
   markWater(chunk) {
     if (!chunk) return;
-    if (!chunk.waterDirty) chunk.waterSince = this.frame;
-    chunk.waterDirty = true;
-    this.needsVisibilityUpdate = true;
+    chunk.waterDirty=true;
+    this.pendingWork=true;
   }
-  worldChanged({ x, y, z, id, previousId, state, previousState }) {
-    this.needsVisibilityUpdate = true;
-    const next = BLOCK_TYPES.get(id), previous = BLOCK_TYPES.get(previousId);
-    const opaqueChanged = blockOpaque(next ? { definition: next, state: state ?? next.defaultState } : null)
-      !== blockOpaque(previous ? { definition: previous, state: previousState ?? previous.defaultState } : null);
-    const presenceChanged = Boolean(id) !== Boolean(previousId);
-    if (next?.solid || previous?.solid) this.invalidateBlock(x, z, false, false,
-      presenceChanged || opaqueChanged || Boolean(next?.solid) !== Boolean(previous?.solid) || id !== previousId && (next?.cullSameType || previous?.cullSameType));
-    if (id !== 'water' && previousId !== 'water' && !presenceChanged && !opaqueChanged) return;
-    const affected = new Set();
-    if (id === 'water' || previousId === 'water') affected.add(chunkKey(Math.floor(x / 16), Math.floor(z / 16)));
-    // A bank, floor/ceiling or water edit can affect a neighbor's face/corner.
-    // Read the sparse water index, not block records or unrelated chunks.
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      const key = chunkKey(Math.floor((x + dx) / 16), Math.floor((z + dz) / 16));
-      if (!this.world.fluids.chunks.has(key)) continue;
-      for (let dy = -1; dy <= 1; dy++) if (this.world.fluids.cells.has(`${x + dx},${y + dy},${z + dz}`)) { affected.add(key); break; }
+
+  worldChanged({x,y,z,id,previousId,state,previousState}) {
+    const next=BLOCK_TYPES.get(id),previous=BLOCK_TYPES.get(previousId);
+    const opaqueChanged=blockOpaque(next?{definition:next,state:state??next.defaultState}:null)
+      !==blockOpaque(previous?{definition:previous,state:previousState??previous.defaultState}:null);
+    const presenceChanged=Boolean(id)!==Boolean(previousId);
+    const shape=next?.collisionShape;
+    const connectionChanged=shape!==previous?.collisionShape || ['stairs','trapdoor','fence.gate','snow','wall'].includes(shape)
+      || shape==='fence' && next.fenceGroup!==previous?.fenceGroup;
+    const liquidChanged=shape==='fluid' || previous?.collisionShape==='fluid';
+    const key=chunkKey(Math.floor(x/16),Math.floor(z/16));
+    const candidate=this.candidates.get(key);
+    if (candidate) {
+      candidate.exact=false;
+      candidate.box.max.y=Math.max(candidate.box.max.y,y+1.5);
+      candidate.box.min.y=Math.min(candidate.box.min.y,y);
+      this.needsCulling=true;
     }
-    for (const key of affected) this.markWater(this.chunks.get(key));
-  }
-  invalidateBlock(x, z, immediate = false, fluid = false, neighbors = true) {
-    this.needsVisibilityUpdate = true;
-    for (const [cx, cz] of neighbors ? this.affectedChunks(x, z, fluid) : [[Math.floor(x / 16), Math.floor(z / 16)]]) {
-      const chunk = this.chunks.get(chunkKey(cx, cz));
-      if (chunk) {
-        if (fluid) this.markWater(chunk);
-        else { chunk.terrainDirty = true; if (immediate) this.rebuildTerrain(cx, cz, chunk.level, chunk); }
+    if (next?.solid || previous?.solid || next?.selectable || previous?.selectable) this.invalidateBlock(x,z,false,false,
+      presenceChanged || opaqueChanged || connectionChanged || Boolean(next?.solid)!==Boolean(previous?.solid)
+      || id!==previousId && (next?.cullSameType || previous?.cullSameType));
+    if (!liquidChanged && !presenceChanged && !opaqueChanged) return;
+    if (liquidChanged) this.markWater(this.chunks.get(key));
+    for (const [cx,cz] of this.affectedChunks(x,z,true)) {
+      const chunk=this.chunks.get(chunkKey(cx,cz));
+      if (!chunk) continue;
+      const probeX=Math.max(cx*16,Math.min(x,cx*16+15)),probeZ=Math.max(cz*16,Math.min(z,cz*16+15));
+      for (let dy=-1;dy<=1;dy++) {
+        if ([this.world.fluids,this.world.lava].some(fluid=>fluid.hasCell(probeX,y+dy,probeZ))) {
+          this.markWater(chunk);
+          break;
+        }
       }
     }
   }
-  createEntry(cx, cz, level) {
-    const entry = { mesh: null, waterMesh: null, level, terrainQuads: 0, waterQuads: 0, terrainDirty: true,
-      waterDirty: this.world.fluids.chunks.has(chunkKey(cx, cz)), waterSince: this.frame };
-    Object.defineProperties(entry, { dirty: { get() { return this.terrainDirty || this.waterDirty; } }, quads: { get() { return this.terrainQuads + this.waterQuads; } } });
-    return entry;
-  }
-  rebuildTerrain(cx, cz, level, entry) {
-    const data = buildChunkMesh(this.world, cx, cz, level);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normals, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uvs, 2));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(data.colors, 3));
-    geometry.setIndex(data.indices);
-    const materials = data.groups.map((group, index) => {
-      geometry.addGroup(group.start, group.count, index);
-      return group.texture === 'dirt' ? this.material : getFaceMaterial(group.texture);
-    });
-    geometry.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geometry, materials.length === 1 ? materials[0] : materials);
-    mesh.position.set(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE);
-    mesh.frustumCulled = true;
-    const old = entry.mesh;
-    this.scene.add(mesh);
-    if (old) { mesh.visible = old.visible; this.scene.remove(old); old.geometry.dispose(); }
-    entry.mesh = mesh; entry.level = level; entry.terrainQuads = data.quads; entry.terrainDirty = false;
-  }
-  rebuildWater(cx, cz, entry) {
-    const water = buildWaterMesh(this.world, cx, cz), old = entry.waterMesh; let waterMesh = null;
-    if (water.positions.length) {
-      const buffer = new THREE.BufferGeometry();
-      for (const [name, values, size] of [['position', water.positions, 3], ['normal', water.normals, 3], ['uv', water.uvs, 2], ['color', water.colors, 3]]) buffer.setAttribute(name, new THREE.Float32BufferAttribute(values, size));
-      buffer.setIndex(water.indices); buffer.computeBoundingSphere(); waterMesh = new THREE.Mesh(buffer, getFaceMaterial('water'));
-      waterMesh.position.set(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE); waterMesh.renderOrder = 2; waterMesh.visible = old?.visible ?? entry.mesh.visible; this.scene.add(waterMesh);
+
+  invalidateBlock(x,z,priority=false,fluid=false,neighbors=true) {
+    for (const [cx,cz] of neighbors?this.affectedChunks(x,z,fluid):[[Math.floor(x/16),Math.floor(z/16)]]) {
+      const chunk=this.chunks.get(chunkKey(cx,cz));
+      if (!chunk) continue;
+      if (fluid) this.markWater(chunk);
+      else {
+        chunk.terrainDirty=true;
+        chunk.urgent ||= priority;
+        this.pendingWork=true;
+      }
     }
-    // Replacement is ready before the previous buffer is removed.
-    if (old) { this.scene.remove(old); old.geometry.dispose(); }
-    entry.waterMesh = waterMesh; entry.waterQuads = water.indices.length / 6; entry.waterDirty = false;
   }
-  rebuild(cx, cz, level, old) {
-    const entry = old ?? this.createEntry(cx, cz, level);
-    if (!old || entry.terrainDirty || entry.level !== level) this.rebuildTerrain(cx, cz, level, entry);
-    if (!old || entry.waterDirty) this.rebuildWater(cx, cz, entry);
-    this.chunks.set(chunkKey(cx, cz), entry);
+
+  createEntry(cx,cz,level) {
+    return { get quads() {return this.terrainQuads+this.waterQuads;}, get dirty() {return this.terrainDirty||this.waterDirty;},
+      cx,cz,mesh:null,terrain:[],waterMesh:null,lavaMesh:null,level,visible:false,far:false,
+      terrainQuads:0,waterQuads:0,terrainDirty:true,urgent:false,
+      waterDirty:[this.world.fluids,this.world.lava].some(fluid=>fluid.hasChunk(cx,cz))};
+  }
+
+  rebuildTerrain(cx,cz,level,entry) {
+    const data=buildChunkMesh(this.world,cx,cz,level);
+    const attributes=attributesFor(data), ids=new Uint16Array(data.positions.length/3*4);
+    attributes.tile=new THREE.BufferAttribute(ids,4);
+    const byPass=new Map();
+    for (const {start,count,texture} of data.groups) {
+      const {pass,attributes:tile}=terrainTile(texture);
+      if (!byPass.has(pass)) byPass.set(pass,[]);
+      const indices=byPass.get(pass);
+      for (let i=start;i<start+count;i++) {
+        const index=data.indices[i];
+        ids.set(tile,index*4);
+        indices.push(index);
+      }
+    }
+    const terrain=[];
+    for (const [pass,indices] of byPass) {
+      const mesh=chunkMesh(attributes,indices,terrainMaterial(pass,entry.far && pass!=='opaque'),cx,cz);
+      mesh.userData.sourcePass=pass;
+      mesh.visible=entry.visible;
+      this.scene.add(mesh);
+      terrain.push(mesh);
+    }
+    for (const old of entry.terrain) disposeMesh(old);
+    entry.terrain=terrain;
+    entry.mesh=terrain[0]??null;
+    entry.level=level;
+    entry.terrainQuads=data.quads;
+    entry.terrainDirty=entry.urgent=false;
+    entry.terrainLightRevision=this.world.light.revision;
+    const bytes=Object.values(attributes).reduce((sum,attr)=>sum+attr.array.byteLength,0);
+    return bytes+terrain.reduce((sum,mesh)=>sum+mesh.geometry.index.array.byteLength,0);
+  }
+
+  rebuildWater(cx,cz,entry) {
+    let bytes=0;
+    entry.waterQuads=0;
+    for (const fluid of [this.world.fluids,this.world.lava]) {
+      const id=fluid.rules.id,key=id+'Mesh';
+      const data=buildWaterMesh(this.world,cx,cz,fluid);
+      const attributes=attributesFor(data);
+      const material=id==='water'?waterMaterial():getFaceMaterial(id);
+      const mesh=data.indices.length?chunkMesh(attributes,data.indices,material,cx,cz):null;
+      if (mesh) {
+        mesh.renderOrder=id==='water'?2:0;
+        mesh.visible=entry.visible;
+        this.scene.add(mesh);
+        bytes+=mesh.geometry.index.array.byteLength+Object.values(attributes).reduce((sum,attr)=>sum+attr.array.byteLength,0);
+      }
+      if (entry[key]) disposeMesh(entry[key]);
+      entry[key]=mesh;
+      entry.waterQuads+=data.indices.length/6;
+    }
+    entry.waterDirty=false;
+    entry.waterLightRevision=this.world.light.revision;
+    return bytes;
+  }
+
+  rebuild(cx,cz,level,old) {
+    const entry=old??this.chunks.get(chunkKey(cx,cz))??this.createEntry(cx,cz,level);
+    if (entry.terrainDirty || entry.level!==level) this.rebuildTerrain(cx,cz,level,entry);
+    if (entry.waterDirty) this.rebuildWater(cx,cz,entry);
+    this.chunks.set(chunkKey(cx,cz),entry);
     return entry;
   }
 
-  update(camera) {
-    this.frame++;
-    camera.updateMatrixWorld();
-    this.projectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if(this.terrainLayers!==this.world.layers || this.terrainBaseY!==this.world.baseY) {
-      this.terrainLayers=this.world.layers;this.terrainBaseY=this.world.baseY;this.needsVisibilityUpdate=true;
-      for(const chunk of this.chunks.values()){chunk.terrainDirty=true;chunk.waterDirty=true;}
+  setVisible(entry,visible) {
+    if (entry.visible===visible) return;
+    entry.visible=visible;
+    for (const mesh of entry.terrain) mesh.visible=visible;
+    if (entry.waterMesh) entry.waterMesh.visible=visible;
+    if (entry.lavaMesh) entry.lavaMesh.visible=visible;
+  }
+
+  updateDetail(entry,distance) {
+    const far=entry.far ? distance>=92 : distance>100;
+    if (entry.far!==far) {
+      entry.far=far;
+      for (const mesh of entry.terrain) {
+        const pass=mesh.userData.sourcePass;
+        if (pass!=='opaque') mesh.material=terrainMaterial(pass,far);
+      }
     }
-    // A stationary camera and unchanged world need no repeated chunk search,
-    // sorting, bounds queries or mesh visibility writes. Drain budgets first.
-    if(!this.needsVisibilityUpdate && !this.pendingWork && this.lastViewDistance===this.viewDistance
-      && this.lastProjectionView.equals(this.projectionView))return;
-    this.needsVisibilityUpdate=false;this.pendingWork=false;this.lastViewDistance=this.viewDistance;
-    this.lastProjectionView.copy(this.projectionView);
+  }
+
+  refreshCandidates(cx,cz) {
+    const radius=Math.ceil(this.viewDistance/CHUNK_SIZE), reach=this.viewDistance+Math.SQRT2*CHUNK_SIZE;
+    const previous=this.candidates;
+    const nearby=[];
+    if ([cx-radius-2,cx+radius+2,cz-radius-2,cz+radius+2].every(Number.isSafeInteger)) {
+      for (let dz=-radius-1;dz<=radius+1;dz++) for (let dx=-radius-1;dx<=radius+1;dx++) {
+        const distance=Math.hypot(dx,dz)*CHUNK_SIZE;
+        if (distance>reach) continue;
+        const x=cx+dx,z=cz+dz,id=chunkKey(x,z);
+        const item=previous.get(id)??{x,z,id,exact:false,box:new THREE.Box3(
+          new THREE.Vector3(x*CHUNK_SIZE,this.world.baseY,z*CHUNK_SIZE),
+          new THREE.Vector3((x+1)*CHUNK_SIZE,this.world.topY,(z+1)*CHUNK_SIZE))};
+        item.order=distance;
+        nearby.push(item);
+      }
+    }
+    nearby.sort((a,b)=>a.order-b.order);
+    this.candidates=new Map(nearby.map(item=>[item.id,item]));
+    this.world.generator?.retainNear(cx,cz,radius+2);
+    for (const [id,entry] of this.chunks) if (!this.candidates.has(id)) this.release(id,entry);
+    for (const item of this.visibleCandidates) if (!this.candidates.has(item.id)) item.visible=false;
+    this.centerX=cx;this.centerZ=cz;
+    this.previousDistance=this.viewDistance;
+    this.needsCulling=true;
+  }
+
+  updateBounds(candidate) {
+    const {minY,maxY}=this.world.chunkBounds(candidate.x,candidate.z);
+    candidate.box.min.y=minY;
+    candidate.box.max.y=maxY;
+    candidate.exact=true;
+  }
+
+  updateRange(center) {
+    const limit=this.viewDistance**2;
+    for (const item of this.candidates.values()) {
+      const dx=item.x*CHUNK_SIZE+CHUNK_SIZE/2-center.x,dz=item.z*CHUNK_SIZE+CHUNK_SIZE/2-center.z;
+      item.inRange=dx*dx+dz*dz<=limit;
+    }
+    this.playerX=center.x;this.playerZ=center.z;
+    this.needsCulling=true;
+  }
+
+  cull() {
     this.frustum.setFromProjectionMatrix(this.projectionView);
-    const cx = Math.floor(camera.position.x / CHUNK_SIZE), cz = Math.floor(camera.position.z / CHUNK_SIZE);
-    const radius = Math.ceil(this.viewDistance / CHUNK_SIZE);
-    // Beyond integer-grid precision, do not run non-advancing coordinate loops.
-    if (![cx - radius, cx + radius, cz - radius, cz + radius].every(Number.isSafeInteger)) {
-      for (const chunk of this.chunks.values()) { chunk.mesh.visible = false; if (chunk.waterMesh) chunk.waterMesh.visible = false; }
-      this.stats.visibleChunks = this.stats.visibleQuads = 0;
+    const visible=[];
+    for (const candidate of this.candidates.values()) {
+      const inView=candidate.inRange && this.frustum.intersectsBox(candidate.box);
+      candidate.visible=inView;
+      const entry=this.chunks.get(candidate.id);
+      if (entry) this.setVisible(entry,inView);
+      if (inView) visible.push(candidate);
+    }
+    this.visibleCandidates=visible;
+    this.needsCulling=false;
+  }
+
+  update(camera,center=camera.position,{ workScale = 1 } = {}) {
+    const started=performance.now();
+    this.frame++;
+    for (const [id,revision] of this.world.light.takeDirty()) {
+      const entry=this.chunks.get(id);
+      if (!entry) continue;
+      if (entry.terrainLightRevision<revision) {entry.terrainDirty=true;this.pendingWork=true;}
+      if (entry.waterLightRevision<revision && (entry.waterMesh || entry.lavaMesh)) this.markWater(entry);
+    }
+    if (this.terrainLayers!==this.world.layers || this.terrainBaseY!==this.world.baseY) {
+      this.terrainLayers=this.world.layers;
+      this.terrainBaseY=this.world.baseY;
+      this.centerX=undefined;
+      this.candidates.clear();
+      for (const entry of this.chunks.values()) {entry.terrainDirty=true;entry.waterDirty=true;}
+    }
+    const cx=Math.floor(center.x/CHUNK_SIZE),cz=Math.floor(center.z/CHUNK_SIZE);
+    if (cx!==this.centerX || cz!==this.centerZ || this.viewDistance!==this.previousDistance) {
+      this.refreshCandidates(cx,cz);
+      this.playerX=undefined;
+    }
+    if (center.x!==this.playerX || center.z!==this.playerZ) this.updateRange(center);
+    camera.updateMatrixWorld();
+    this.projectionView.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    const cameraChanged=!this.lastProjectionView.equals(this.projectionView);
+    if (cameraChanged || this.needsCulling) {
+      this.cull();
+      this.lastProjectionView.copy(this.projectionView);
+    } else if (!this.pendingWork) {
+      this.stats.processingMs=performance.now()-started; this.stats.uploadBytes=0;
       return;
     }
-    const visible = [];
-    for (const chunk of this.chunks.values()) { chunk.mesh.visible = false; if (chunk.waterMesh) chunk.waterMesh.visible = false; }
-    for (let z = cz - radius; z <= cz + radius; z++) {
-      for (let x = cx - radius; x <= cx + radius; x++) {
-        const distance = Math.hypot((x + 0.5) * CHUNK_SIZE - camera.position.x, (z + 0.5) * CHUNK_SIZE - camera.position.z);
-        if (distance > this.viewDistance) continue;
-        const { minY, maxY } = this.world.chunkBounds(x, z);
-        this.box.min.set(x * CHUNK_SIZE, minY, z * CHUNK_SIZE);
-        this.box.max.set((x + 1) * CHUNK_SIZE, maxY, (z + 1) * CHUNK_SIZE);
-        if (!this.frustum.intersectsBox(this.box)) continue;
-        visible.push({ x, z, distance });
+    const terrain=[],urgent=[],water=[];
+    for (const item of this.visibleCandidates) {
+      if (!item.visible) continue;
+      const entry=this.chunks.get(item.id);
+      const distance=Math.hypot(camera.position.x-item.x*16-8,camera.position.z-item.z*16-8);
+      const level=chooseLod(distance,entry?.level);
+      item.level=level;
+      if (entry) this.updateDetail(entry,distance);
+      if (!entry || entry.terrainDirty || entry.level!==level || !item.exact) {
+        (entry?.urgent && distance<48?urgent:terrain).push(item);
       }
+      if (entry?.waterDirty) water.push(item);
     }
-    visible.sort((a, b) => a.distance - b.distance);
-    this.stats.visibleChunks = this.stats.visibleQuads = 0;
-    this.stats.lods = [0, 0, 0];
-    let builds = 0; const waterJobs = [];
-    for (const item of visible) {
-      let chunk = this.chunks.get(chunkKey(item.x, item.z));
-      const level = chooseLod(item.distance, chunk?.level);
-      if (!chunk || chunk.terrainDirty || chunk.level !== level) {
-        // Edits close enough to interact with are rebuilt immediately.
-        if (builds < this.buildsPerFrame || (chunk?.terrainDirty && item.distance < 24)) {
-          if (!chunk) { chunk = this.createEntry(item.x, item.z, level); this.chunks.set(chunkKey(item.x, item.z), chunk); }
-          this.rebuildTerrain(item.x, item.z, level, chunk);
-          builds++;
-        } else this.pendingWork=true;
+    const queue=urgent.concat(terrain);
+    let terrainIndex=0,waterIndex=0,builds=0,liquids=0,bytes=0;
+    const workStarted=performance.now();
+    const terrainLimit=Math.max(1,Math.floor(this.buildsPerFrame*workScale));
+    const waterLimit=Math.max(1,Math.floor(this.waterBuildsPerFrame*workScale));
+    while ((!builds && !liquids || performance.now()-workStarted<this.workMilliseconds*workScale) && bytes<this.maxUploadBytes*workScale) {
+      const nextTerrain=builds<terrainLimit?queue[terrainIndex]:null;
+      const nextWater=liquids<waterLimit?water[waterIndex]:null;
+      if (!nextTerrain && !nextWater) break;
+      if (nextWater && (!nextTerrain || terrainIndex>=urgent.length && nextWater.order<=nextTerrain.order)) {
+        const entry=this.chunks.get(nextWater.id);
+        bytes+=this.rebuildWater(nextWater.x,nextWater.z,entry);
+        waterIndex++;liquids++;
+        continue;
       }
-      if (chunk) {
-        if (chunk.waterDirty) waterJobs.push({ ...item, chunk });
-        chunk.mesh.visible = true;
-        if (chunk.waterMesh) chunk.waterMesh.visible = true;
-        this.stats.visibleChunks++;
-        this.stats.visibleQuads += chunk.quads;
-        this.stats.lods[chunk.level === 1 ? 0 : chunk.level === 2 ? 1 : 2]++;
+      const item=nextTerrain;
+      if (!item.exact) this.updateBounds(item);
+      if (!this.frustum.intersectsBox(item.box)) {
+        item.visible=false;
+        const old=this.chunks.get(item.id);
+        if (old) this.setVisible(old,false);
+        terrainIndex++;builds++;
+        continue;
       }
-    }
-    // Age eventually outranks distance so ongoing nearby flows cannot starve
-    // other visible water. Offscreen simulation is independent of this budget.
-    waterJobs.sort((a, b) => (a.distance - (this.frame - a.chunk.waterSince) * 2) - (b.distance - (this.frame - b.chunk.waterSince) * 2));
-    const started = performance.now(); let waterBuilds = 0;
-    for (const job of waterJobs) {
-      if (waterBuilds >= this.waterBuildsPerFrame || waterBuilds > 0 && performance.now() - started >= this.waterMillisecondsPerFrame) {this.pendingWork=true;break;}
-      const previous = job.chunk.waterQuads; this.rebuildWater(job.x, job.z, job.chunk);
-      this.stats.visibleQuads += job.chunk.waterQuads - previous; waterBuilds++;
-    }
-    for (const [key, chunk] of this.chunks) {
-      if (Math.hypot(chunk.mesh.position.x + 8 - camera.position.x, chunk.mesh.position.z + 8 - camera.position.z) > this.viewDistance + CHUNK_SIZE * 2) {
-        this.scene.remove(chunk.mesh);
-        chunk.mesh.geometry.dispose();
-        if (chunk.waterMesh) { this.scene.remove(chunk.waterMesh); chunk.waterMesh.geometry.dispose(); }
-        this.chunks.delete(key);
+      let entry=this.chunks.get(item.id);
+      if (!entry) {
+        entry=this.createEntry(item.x,item.z,item.level);
+        this.setVisible(entry,true);
+        this.updateDetail(entry,Math.hypot(camera.position.x-item.x*16-8,camera.position.z-item.z*16-8));
+        this.chunks.set(item.id,entry);
+        if (entry.waterDirty) water.push(item);
       }
+      if (entry.terrainDirty || entry.level!==item.level) bytes+=this.rebuildTerrain(item.x,item.z,item.level,entry);
+      terrainIndex++;builds++;
     }
-    this.stats.loadedChunks = this.chunks.size;
+    this.pendingWork=terrainIndex<queue.length || waterIndex<water.length;
+    const draws={opaque:0,cutout:0,blend:0},lods=[0,0,0];
+    let visibleChunks=0,visibleQuads=0;
+    for (const item of this.visibleCandidates) {
+      const entry=this.chunks.get(item.id);
+      if (!item.visible || !entry) continue;
+      visibleChunks++;
+      visibleQuads+=entry.terrainQuads+entry.waterQuads;
+      lods[entry.level===1?0:entry.level===2?1:2]++;
+      for (const mesh of entry.terrain) draws[mesh.material.userData.terrainPass]++;
+      if (entry.waterMesh) draws[entry.waterMesh.material.transparent?'blend':'opaque']++;
+      if (entry.lavaMesh) draws.opaque++;
+    }
+    Object.assign(this.stats,{visibleChunks,visibleQuads,loadedChunks:this.chunks.size,lods,
+      drawCalls:draws,processingMs:performance.now()-started,uploadBytes:bytes});
+  }
+
+  release(id,entry) {
+    for (const mesh of entry.terrain) disposeMesh(mesh);
+    if (entry.waterMesh) disposeMesh(entry.waterMesh);
+    if (entry.lavaMesh) disposeMesh(entry.lavaMesh);
+    this.chunks.delete(id);
   }
 
   dispose() {
     this.unsubscribe();
-    for (const chunk of this.chunks.values()) { this.scene.remove(chunk.mesh); chunk.mesh.geometry.dispose(); if (chunk.waterMesh) { this.scene.remove(chunk.waterMesh); chunk.waterMesh.geometry.dispose(); } }
-    this.chunks.clear();
+    for (const [id,entry] of this.chunks) this.release(id,entry);
+    this.candidates.clear();
+    this.visibleCandidates.length=0;
   }
 }
+

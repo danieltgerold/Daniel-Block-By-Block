@@ -40,7 +40,15 @@ public final class VoxelWorld {
 
     /** Current constructor: explicit baseY and layer array. */
     public VoxelWorld(double baseY, String[] layers) {
-        this.storage = new WorldStorage(baseY, layers);
+        this(new WorldStorage(baseY,layers));
+    }
+
+    public static VoxelWorld generated(String seed) {
+        return new VoxelWorld(new WorldStorage(0,new String[0],new GeneratedTerrain(seed)));
+    }
+
+    private VoxelWorld(WorldStorage storage) {
+        this.storage = storage;
         this.queries = new WorldQueries(storage);
         this.raycast = new WorldRaycast(storage, queries);
         this.motion = new WorldMotion(storage, queries);
@@ -49,6 +57,8 @@ public final class VoxelWorld {
     public static VoxelWorld current() {
         return new VoxelWorld(0, new String[] {"bedrock", "dirt", "dirt", "grass.block"});
     }
+
+    public int biomeAt(long x,long z) { return storage.generator==null ? -1 : storage.generator.biomeAt(x,z); }
 
     /** Get the base Y coordinate of the world. */
     public double getBaseY() { return storage.baseY; }
@@ -73,7 +83,7 @@ public final class VoxelWorld {
 
     public boolean setBlock(double x, double y, double z, boolean solid) {
         if (!WorldStorage.safe(x) || !WorldStorage.safe(y) || !WorldStorage.safe(z)) return false;
-        String id = solid ? storage.baseIdAt(y) : null;
+        String id = solid ? storage.baseIdAt(x,y,z) : null;
         return storage.setBlock(x, y, z, solid && id == null ? "dirt" : id, null, 0, false);
     }
 
@@ -98,6 +108,8 @@ public final class VoxelWorld {
     public String blockIdAt(double x, double y, double z) {
         return storage.blockIdAt(x, y, z);
     }
+
+    public String baseBlockIdAt(double x,double y,double z) { return storage.baseIdAt(x,y,z); }
 
     public WorldBlock blockAt(double x, double y, double z) {
         return storage.blockAt(x, y, z);

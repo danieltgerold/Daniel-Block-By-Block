@@ -29,6 +29,7 @@ test('compiled Java core matches every reference in this browser engine', async 
   expect(failedRequests).toEqual([]);
   expect(failedResponses).toEqual([]);
   expect(result.checked).toBe(167_638);
+  expect(result.terrainChecked).toBeGreaterThan(100);
   expect(result.mismatchCount).toBe(0);
   expect(result.mismatches).toEqual([]);
 });

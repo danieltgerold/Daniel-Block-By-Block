@@ -21,7 +21,7 @@ function fixture(t) {
     const event = new window.KeyboardEvent('keydown', { code, key: code === 'Escape' ? 'Escape' : code, bubbles: true, cancelable: true, ...options }); target.dispatchEvent(event); return event;
   };
   const mouse = (target, type, button = 0, shiftKey = false) => target.dispatchEvent(new window.MouseEvent(type, { button, shiftKey, bubbles: true, cancelable: true, clientX: 200, clientY: 180 }));
-  const click = (target, button = 0, shift = false) => { mouse(target, 'mousedown', button, shift); mouse(window, 'mouseup', button, shift); };
+  const click = (target, button = 0, shift = false) => { mouse(target, 'mousedown', button, shift); mouse(window, 'mouseup', button, shift); if (button === 0 && target.hasAttribute?.('data-destroy')) mouse(target, 'click', button, shift); };
   const catalog = id => inventoryUI.creative.cells.find(cell => cell.dataset.catalog === id);
   const hover = target => mouse(target, 'mouseover');
   ui.onPointerLockChange(true); key('KeyE');
@@ -32,15 +32,17 @@ test('catalog templates implement click quantities, caps, replacement, cloning a
   let enabled = true; const drops = [], inv = new PlayerInventory({ onDrop: s => drops.push(s) }), catalog = new CreativeInventory(inv, () => enabled);
   for (const button of [0, 2]) { inv.cursor = null; catalog.click('stone', button); assert.deepEqual(inv.cursor, stack()); }
   catalog.click('stone'); assert.equal(inv.cursor.count, 2); catalog.click('stone', 2); assert.equal(inv.cursor.count, 1);
-  catalog.click('stone', 2, true); assert.equal(inv.cursor.count, 64);
+  catalog.click('stone', 2, true); assert.equal(inv.cursor, null);
   catalog.click('stone', 0, true); assert.equal(inv.cursor.count, 64); catalog.click('stone'); assert.equal(inv.cursor.count, 64);
   catalog.click('dirt', 2); assert.equal(inv.cursor.id, 'stone'); assert.equal(inv.cursor.count, 63);
   catalog.click('dirt'); assert.equal(inv.cursor, null); catalog.click('dirt'); assert.deepEqual(inv.cursor, stack('dirt'));
-  catalog.click('stone', 1); assert.deepEqual(inv.cursor, stack('stone', 64));
+  catalog.click('stone', 1); assert.deepEqual(inv.cursor, stack('dirt'));
+  inv.cursor = null; catalog.click('stone', 1); assert.deepEqual(inv.cursor, stack('stone', 64));
   inv.slots[3] = stack('dirt', 5); catalog.hotbar('oak.door', 3); assert.deepEqual(inv.slots[3], stack('oak.door', 64));
   catalog.drop('pine.stairs'); catalog.drop('pine.stairs', true); assert.deepEqual(drops, [stack('pine.stairs'), stack('pine.stairs', 64)]);
   const templates = catalog.items('search').map(i => i.id);
-  assert.equal(new Set(templates).size, ITEMS.size);
+  assert.equal(new Set(templates).size, templates.length);
+  assert.equal(templates.length, [...ITEMS.values()].filter(i => i.creativeVisible !== false).length);
   assert.deepEqual(new Set(CREATIVE_CATEGORIES.flatMap(([id]) => catalog.items(id).map(i => i.id))), new Set(templates));
   assert.ok(catalog.items('search', 'PiNe.DoOr').some(i => i.id === 'pine.door'));
   assert.ok(catalog.items('search', 'Pine Door').some(i => i.id === 'pine.door'));
@@ -85,7 +87,10 @@ test('creative catalog UI clicks, numbered slots, Q, tooltips and search focus c
   key('KeyT'); assert.equal(document.activeElement, view.creative.search); assert.equal(view.creative.tab, 'search');
   view.creative.search.value = 'PINE DOOR'; view.creative.search.dispatchEvent(new window.Event('input'));
   assert.deepEqual(view.creative.cells.filter(cell => cell.dataset.catalog).map(cell => cell.dataset.catalog), ['pine.door']);
-  hover(catalog('pine.door')); const event = key('Digit9', view.creative.search); assert.equal(event.defaultPrevented, true); assert.equal(c.inventory.slots[8].id, 'pine.door');
+  hover(catalog('pine.door')); const event = key('Digit9', view.creative.search); assert.equal(event.defaultPrevented, false); assert.equal(c.inventory.slots[8], null);
+  assert.match(view.tooltip.textContent, /Building Blocks/);
+  view.creative.search.blur(); key('Digit9'); assert.deepEqual(c.inventory.slots[8], stack('pine.door', 64));
+  view.creative.search.focus();
   key('KeyW', view.creative.search); key('Space', view.creative.search); key('Slash', view.creative.search); assert.equal(c.heldKeys.size, 0); assert.equal(f.ui.mode, 'inventory');
   view.creative.search.value = 'no such item'; view.creative.search.dispatchEvent(new window.Event('input')); assert.ok(view.creative.cells.every(cell => !cell.dataset.catalog));
   assert.equal(view.creative.scroll.disabled, true, 'a result list that fits one page does not scroll');
@@ -116,8 +121,14 @@ test('catalog scrolls by rows without recreating cells and resets after filterin
   t.after(() => ids.forEach(id => ITEMS.delete(id)));
   for (let n = 0; n < 65; n++) { const id = `catalog.test.${n}`; ids.push(id); registerItem({ id, name: `Catalog Test ${n}`, maxStack: 64, creativeCategory: 'building' }); }
   view.creative.select('search'); const cells = [...view.creative.cells]; assert.equal(view.creative.scroll.disabled, false);
-  const first = cells[0].dataset.catalog; view.creative.area.dispatchEvent(new window.WheelEvent('wheel', { deltaY: 100, cancelable: true }));
-  assert.equal(view.creative.row, 1); assert.notEqual(cells[0].dataset.catalog, first); assert.deepEqual(view.creative.cells, cells);
+  const first = cells[0].dataset.catalog;
+  view.creative.hover(cells[0]);
+  const wheel = deltaY => view.creative.area.dispatchEvent(new window.WheelEvent('wheel',{deltaY,cancelable:true}));
+  assert.equal(wheel(30),false);
+  wheel(30); assert.equal(view.creative.row,0);
+  wheel(40); assert.equal(view.creative.row,1); assert.equal(view.creative.hovered,cells[0].dataset.catalog);
+  assert.notEqual(cells[0].dataset.catalog,first); assert.deepEqual(view.creative.cells,cells);
+  wheel(-120); assert.equal(view.creative.row,0);
   view.creative.scroll.value = view.creative.scroll.max; view.creative.scroll.dispatchEvent(new window.Event('input')); assert.ok(view.creative.row > 1);
   view.creative.search.value = 'catalog.test.64'; view.creative.search.dispatchEvent(new window.Event('input'));
   assert.equal(view.creative.row, 0); assert.equal(view.creative.cells[0].dataset.catalog, 'catalog.test.64'); assert.equal(view.creative.scroll.disabled, true);
@@ -131,7 +142,9 @@ test('blank creative catalog clicks delete the cursor without drops, exclude con
   assert.equal(empty.disabled, false, 'empty cells must receive real mouse presses');
   const dropped = c.drops.total();
   inv.cursor = stack('stone', 5); click(empty, 2); assert.equal(inv.cursor.count, 4);
-  click(view.creative.grid, 2); assert.equal(inv.cursor.count, 3); click(view.panel); assert.equal(inv.cursor, null);
+  click(view.creative.grid, 2); assert.equal(inv.cursor.count, 3);
+  click(view.panel); assert.equal(inv.cursor.count, 3);
+  click(view.creative.area); assert.equal(inv.cursor, null);
   inv.cursor = stack('stone', 5); click(empty); assert.equal(inv.cursor, null); click(empty, 2); assert.equal(inv.cursor, null);
   inv.cursor = stack('stone', 1); click(empty, 2); assert.equal(inv.cursor, null); assert.equal(c.drops.total(), dropped);
   view.creative.select('search'); inv.cursor = stack('stone', 3);
@@ -148,26 +161,39 @@ test('blank creative catalog clicks delete the cursor without drops, exclude con
   click(view.panel); assert.equal(inv.cursor.count, 3); assert.equal(view.creative.model.discardCursor(), false); assert.equal(inv.cursor.count, 3);
 });
 
-test('creative ordering keeps kinds together in categories/search and accepts future material and explicit kind metadata', t => {
+test('creative puts families, colors, purposes and food pairs together and includes new registry items', t => {
   const catalog = new CreativeInventory(new PlayerInventory(), () => true);
-  const kinds = ['planks', 'log', 'slab', 'stairs', 'fence', 'door', 'leaves'];
-  const expected = kinds.flatMap(kind => [`oak.${kind}`, `pine.${kind}`]);
-  const wood = items => items.map(i => i.id).filter(id => expected.includes(id));
-  assert.deepEqual(wood(catalog.items('search')), expected);
-  for (const [category] of CREATIVE_CATEGORIES) {
-    const members = new Set(catalog.items(category).map(i => i.id));
-    assert.deepEqual(wood(catalog.items(category)), expected.filter(id => members.has(id)));
-  }
-  assert.deepEqual(wood(catalog.items('search', 'oak')), expected.filter(id => id.startsWith('oak.')));
+  const ids = category => catalog.items(category).map(item => item.id);
+  const building = ids('building');
+  assert.deepEqual(building.filter(id => /^(oak|pine)[.](log|planks|stairs|slab|fence|door|trapdoor)$/.test(id)),
+    ['oak','pine'].flatMap(wood => ['log','planks','stairs','slab','fence','door','trapdoor'].map(kind => wood+'.'+kind)));
+  assert.ok(building.indexOf('chiseled.stone.bricks') < building.indexOf('stone.bricks.slab'));
+  const colored = ids('colored'), food = ids('food');
+  assert.deepEqual(colored.slice(0,4), ['wool','light.gray.wool','gray.wool','black.wool']);
+  assert.ok(colored.indexOf('pink.wool') < colored.indexOf('white.carpet'));
+  assert.ok(ids('tools').includes('iron.axe') && ids('combat').includes('iron.axe'));
+  assert.deepEqual(ids('tools').slice(0,5), ['wood','stone','iron','gold','diamond'].map(tier => tier+'.pickaxe'));
+  assert.ok(ids('natural').includes('egg'));
+  assert.ok(ids('ingredients').includes('glistering.melon.slice'));
+  assert.ok(ids('redstone').includes('tnt') && ids('redstone').includes('redstone.dust'));
+  assert.ok(ids('functional').indexOf('torch') < ids('functional').indexOf('crafting.table'));
+  assert.equal(food[food.indexOf('raw.beef')+1], 'steak');
+  assert.equal(food[food.indexOf('raw.chicken')+1], 'cooked.chicken');
+  assert.ok(food.includes('milk.bucket') && food.includes('cookie'));
+  assert.deepEqual(ids('search').slice(0,building.length), building);
+  assert.equal(ids('spawn-eggs').length, 0);
   const additions = [
-    { id: 'birch.planks', name: 'Birch Planks', block: true },
-    { id: 'custom.item', name: 'Cherry Fence', block: true, creativeKind: 'fence', creativeMaterial: 'cherry' },
+    { id: 'custom.fence', name: 'Cherry Fence', block: true, creativeKind: 'fence', creativeMaterial: 'cherry' },
     { id: 'future.material', name: 'Future Material' },
+    { id: 'frog.spawn.egg', name: 'Frog Spawn Egg' },
+    { id: 'test.hidden', name: 'Hidden', creativeVisible: false },
   ];
   t.after(() => additions.forEach(i => ITEMS.delete(i.id)));
   for (const item of additions) registerItem({ ...item, maxStack: 64 });
-  const sorted = catalog.items().map(i => i.id);
-  assert.equal(sorted.indexOf('birch.planks'), sorted.indexOf('pine.planks') + 1);
-  assert.equal(sorted.indexOf('custom.item'), sorted.indexOf('pine.fence') + 1);
-  assert.ok(sorted.includes('future.material'), 'unclassified registrations remain visible');
+  assert.ok(ids('building').includes('custom.fence'));
+  assert.ok(ids('ingredients').includes('future.material'));
+  assert.deepEqual(ids('spawn-eggs'), ['frog.spawn.egg']);
+  assert.ok(!ids('search').includes('test.hidden'));
+  registerItem({ ...additions[3], creativeVisible: true, maxStack: 64 });
+  assert.ok(ids('search').includes('test.hidden'), 're-registering an ID refreshes the catalog');
 });

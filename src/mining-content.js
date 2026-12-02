@@ -19,11 +19,26 @@ export const TOOL_MATERIALS = [
   ['gold',12,0,32,'#ecc448'],['diamond',8,3,1561,'#53d5d0'],
 ];
 export const TOOL_TYPES = ['pickaxe','axe','shovel','hoe','sword'];
+// Melee values are independent of the mining multiplier and harvest level.
+const ATTACK_DAMAGE = {
+  wood: { sword: 5, axe: 4, pickaxe: 3, shovel: 2, hoe: 1 },
+  stone: { sword: 6, axe: 5, pickaxe: 4, shovel: 3, hoe: 1 },
+  iron: { sword: 7, axe: 6, pickaxe: 5, shovel: 4, hoe: 1 },
+  gold: { sword: 5, axe: 4, pickaxe: 3, shovel: 2, hoe: 1 },
+  diamond: { sword: 8, axe: 7, pickaxe: 6, shovel: 5, hoe: 1 },
+};
+const AXE_SPEED = { wood: .8, stone: .8, iron: .9, gold: 1, diamond: 1 };
+const HOE_SPEED = { wood: 1, stone: 2, iron: 3, gold: 1, diamond: 4 };
+const FIXED_ATTACK_SPEED = { sword: 1.6, pickaxe: 1.2, shovel: 1 };
 export const TOOL_DEFINITIONS = new Map();
 for(const [material,speed,level,durability,color] of TOOL_MATERIALS)for(const type of TOOL_TYPES) {
   const id=`${material}.${type}`,title=s=>s[0].toUpperCase()+s.slice(1);
+  const attack = Object.freeze({ damage: ATTACK_DAMAGE[material][type],
+    speed: FIXED_ATTACK_SPEED[type] ?? (type === 'axe' ? AXE_SPEED[material] : HOE_SPEED[material]),
+    wear: type === 'sword' ? 1 : 2 });
   TOOL_DEFINITIONS.set(id,{id,name:`${material==='wood'?'Wooden':title(material)} ${title(type)}`,maxStack:1,
-    durability,color,model:'flat',display:'handheld',texture:id,tool:Object.freeze({type,speed,level}),creativeCategory:'materials',creativeKind:type,creativeMaterial:material});
+    durability,color,model:'flat',display:'handheld',texture:id,tool:Object.freeze({type,speed,level}),attack,creativeCategory:'materials',creativeKind:type,creativeMaterial:material,
+    ...(type==='axe'?{use:'strip'}:{})});
 }
 TOOL_DEFINITIONS.set('shears',{id:'shears',name:'Shears',maxStack:1,durability:238,color:'#c7d4d2',model:'flat',display:'item',texture:'shears',
-  tool:Object.freeze({type:'shears',speed:15,level:0}),creativeCategory:'materials',creativeKind:'shears'});
+  tool:Object.freeze({type:'shears',speed:15,level:0}),use:'shear',useOnMob:true,creativeCategory:'materials',creativeKind:'shears'});

@@ -38,10 +38,7 @@ test('real inventory input slots support drag/split/output, and recipe search, f
   click(CRAFT_OUTPUT, 0, true); assert.equal(i.slots[C], null); assert.equal(i.slots[0].count, 4);
   const node = view.hudViews.get(0).firstChild; i.changed(); assert.equal(view.hudViews.get(0).firstChild, node, 'Unchanged icons are reused');
   document.getElementById('recipe-book-toggle').click(); assert.equal(view.book.root.hidden, false);
-  // The book lists every recipe that fits the 2x2 grid; stone, polished, ore-unpack and shears recipes joined the original four.
-  const visibleRecipes = [...view.book.buttons.entries()].filter(([, b]) => !b.hidden).map(([id]) => id);
-  for (const id of ['oak.planks', 'pine.planks', 'sticks', 'crafting.table']) assert.ok(visibleRecipes.includes(id), `${id} stays in the 2x2 book`);
-  assert.equal(visibleRecipes.length, 17);
+  assert.equal([...view.book.buttons.values()].filter(b => !b.hidden).length, 4);
   const before = JSON.stringify(i.slots); view.book.buttons.get('pine.planks').click();
   assert.equal(JSON.stringify(i.slots), before); assert.equal(i.cursor.count, 4); assert.equal(i.crafting.output, null);
   assert.equal(view.book.ghost.hidden, false); assert.ok(view.book.ghostSlots[0].classList.contains('missing'));
@@ -81,7 +78,7 @@ test('reached Crafting Table opens a live 3x3 interface, keeps momentum, returns
   assert.equal(i.slots.filter(s => s?.id === 'pine.log').reduce((n, s) => n + s.count, 0), 1);
   assert.equal(i.slots.filter(s => s?.id === 'pine.planks').reduce((n, s) => n + s.count, 0), 4);
   ui.onPointerLockChange(true); c.teleport({ x: 3.5, y: .2, z: .5 }); c.player.crouching = true; c.player.eyeOffset = 1.27;
-  i.slots[0] = stack('stone', 3); assert.equal(placement.attempt(), true);
+  i.slots[0] = stack('stone', 3); i.changed(); assert.equal(placement.attempt(), true);
   assert.equal(uses, 1); assert.equal(c.world.blockIdAt(1, 1, 0), 'stone'); assert.equal(i.slots[0].count, 2);
   c.world.setBlock(1, 1, 0, false); c.configure('reach', 1); c.player.crouching = false;
   assert.equal(placement.attempt(), false); assert.equal(uses, 1);

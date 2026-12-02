@@ -1,6 +1,8 @@
-﻿import { playerBounds } from './voxel-world.js';
+import { playerBounds } from './voxel-world.js';
 import { quantity, ITEMS } from './inventory.js';
 import { sameStack, stackKey } from './stack-data.js';
+import { touchesCactus } from './wildlands-blocks.js';
+const ITEM_ENTITY_HEALTH = 5;
 const position = p => ({ x: p.x, y: p.y, z: p.z });
 const lotCount = (lots, time) => lots.reduce((sum, lot) => sum + (lot.expires > time + 1e-8 ? lot.count : 0n), 0n);
 export function pickupBounds(player) {
@@ -16,9 +18,11 @@ export class DroppedItems {
   spawn(id, count, location, { thrown = false, velocity = {}, stack = {} } = {}) {
     count = quantity(count);
     if (count <= 0n) return;
-    const stackData=stack.damage!==undefined?{damage:stack.damage}:{};
+    const stackData = { ...stack };
+    delete stackData.id;
+    delete stackData.count;
     const pile = { id: ++this.serial, item: id, stackData, ...location, previous: position(location), born: this.time,
-      phase: (this.serial * 2.3999632297) % (2 * Math.PI), count, thrown,
+      phase: (this.serial * 2.3999632297) % (2 * Math.PI), count, thrown, health: ITEM_ENTITY_HEALTH,
       vx: velocity.x ?? 0, vy: velocity.y ?? .08, vz: velocity.z ?? 0,
       lots: [{ count, expires: this.time + 300, pickup: this.time + (thrown ? 2 : 0) }] };
     // Thrown items get their launch physics before joining a nearby pile.
@@ -64,9 +68,29 @@ export class DroppedItems {
     this.piles = this.piles.filter(p => p !== source);
     return target;
   }
+  applyBlastHits(hits) {
+    let destroyed;
+    for (const { entity: pile, damage, x, y, z } of hits) {
+      pile.health -= damage;
+      if (pile.health <= 0) {
+        pile.count = 0n;
+        pile.lots = [];
+        (destroyed ??= new Set()).add(pile.id);
+      } else {
+        pile.vx += x;
+        pile.vy += y;
+        pile.vz += z;
+      }
+    }
+    if (destroyed) {
+      this.piles = this.piles.filter(pile => !destroyed.has(pile.id));
+      this.transitions = this.transitions.filter(effect => !destroyed.has(effect.targetId));
+    }
+  }
   step(player, {pickup=true}={}) {
     this.time += .05;
     const bounds = pickup ? pickupBounds(player) : null;
+    let pickedUp = false;
     for (const pile of this.piles) {
       pile.lots = pile.lots.filter(l => l.expires > this.time + 1e-8);
       pile.count = lotCount(pile.lots, this.time);
@@ -82,14 +106,22 @@ export class DroppedItems {
       pile.vz = motion.blocked.z ? 0 : pile.vz * (motion.grounded ? .6 : .98);
       const bounce = oldVy < 0 ? -oldVy * .2 : 0;
       pile.vy = motion.blocked.y ? (bounce >= .02 ? bounce : 0) : (oldVy - .04) * .98;
+      if (this.world) {
+        const min = { x:pile.x-.125, y:pile.y, z:pile.z-.125 }, max = { x:pile.x+.125, y:pile.y+.25, z:pile.z+.125 };
+        if (this.world.lava?.sample(min,max).inWater || this.world.fire?.touches(min,max)
+          || this.world.cactusCount && touchesCactus(this.world,{min,max})) { pile.lots = []; pile.count = 0n; continue; }
+      }
       const touches = bounds && pile.x + .125 > bounds.min.x && pile.x - .125 < bounds.max.x
         && pile.y + .25 > bounds.min.y && pile.y < bounds.max.y
         && pile.z + .125 > bounds.min.z && pile.z - .125 < bounds.max.z;
       if (touches && this.inventory.capacity(pile.item,undefined,pile.stackData)) {
+        const before = pile.count;
         for (const lot of pile.lots) if (lot.pickup <= this.time + 1e-8 && lot.count) lot.count = this.inventory.insert(pile.item, lot.count,undefined,pile.stackData);
         pile.lots = pile.lots.filter(l => l.count > 0n); pile.count = lotCount(pile.lots, this.time);
+        pickedUp ||= pile.count < before;
       }
     }
+    if (pickedUp) this.onPickup?.();
     this.piles = this.piles.filter(p => p.lots.length);
     // Largest piles lead each spatial bucket. Small piles move visually into
     // them; merged lots retain their original pickup and despawn deadlines.
@@ -115,12 +147,33 @@ export class DroppedItems {
       return effect.ends > this.time + 1e-8 && live.has(effect.targetId) && effect.count > 0n;
     });
   }
+  take(pile, count) {
+    if (!this.piles.includes(pile) || !Number.isSafeInteger(count) || count <= 0) return null;
+    let remaining = BigInt(count);
+    for (const lot of pile.lots) {
+      if (lot.expires <= this.time || lot.pickup > this.time + 1e-8) continue;
+      const taken = lot.count < remaining ? lot.count : remaining;
+      lot.count -= taken;
+      remaining -= taken;
+      if (!remaining) break;
+    }
+    pile.lots = pile.lots.filter(lot => lot.count > 0n && lot.expires > this.time);
+    pile.count = lotCount(pile.lots, this.time);
+    if (!pile.count) this.piles = this.piles.filter(other => other !== pile);
+    const taken = count - Number(remaining);
+    return taken ? { ...pile.stackData, id:pile.item, count:taken } : null;
+  }
   total() { return this.piles.reduce((sum, p) => sum + p.lots.reduce((n, l) => n + l.count, 0n), 0n); }
   save() {
     return {time:this.time,serial:this.serial,piles:this.piles.map(p=>({...p,stackData:{...p.stackData},previous:{...p.previous},count:String(p.count),lots:p.lots.map(l=>({...l,count:String(l.count)}))}))};
   }
   load(data) {
     this.time=data.time??0;this.serial=data.serial??0;this.transitions=[];
-    this.piles=(data.piles??[]).filter(p=>ITEMS.has(p.item)).map(p=>({...p,stackData:{...p.stackData},previous:{...p.previous},count:BigInt(p.count),lots:p.lots.map(l=>({...l,count:BigInt(l.count)}))}));
+    this.piles = (data.piles ?? []).filter(p => ITEMS.has(p.item)).map(p => ({
+      ...p,
+      health: Number.isInteger(p.health) && p.health > 0 && p.health <= ITEM_ENTITY_HEALTH ? p.health : ITEM_ENTITY_HEALTH,
+      stackData: { ...p.stackData }, previous: { ...p.previous }, count: BigInt(p.count),
+      lots: p.lots.map(lot => ({ ...lot, count: BigInt(lot.count) })),
+    }));
   }
 }

@@ -27,7 +27,8 @@ test('new flat worlds have four typed layers and safe feet at 4; generated grass
   const w = new VoxelWorld(), c = new MovementController(w);
   for (const x of [-17,0,16]) { assert.equal(w.blockIdAt(x,0,x),'bedrock'); assert.equal(w.blockIdAt(x,1,x),'dirt'); assert.equal(w.blockIdAt(x,2,x),'dirt'); assert.equal(w.blockIdAt(x,3,x),'grass.block'); assert.equal(w.blockIdAt(x,-1,x),null); assert.equal(w.blockIdAt(x,4,x),null); }
   near(c.player.y,4); near(w.findSpawn().y,4);
-  w.setBlock(0,4,0,'stone'); assert.equal(w.blockIdAt(0,3,0),'dirt'); assert.ok(w.findSpawn().y>=4);
+  w.setBlock(0,4,0,'stone'); assert.equal(w.blockIdAt(0,3,0),'grass.block');
+  w.random = () => 48 / 4096; w.step(.05); assert.equal(w.blockIdAt(0,3,0),'dirt'); assert.ok(w.findSpawn().y>=4);
   const mesh = buildChunkMesh(new VoxelWorld(),0,0); near(Math.min(...mesh.positions.filter((_,i)=>i%3===1)),0); near(Math.max(...mesh.positions.filter((_,i)=>i%3===1)),4);
   assert.equal(BLOCK_TYPES.has('test.block'),false); assert.equal(ITEMS.has('test.block'),false); assert.ok(commandCompletions('/give bed').includes('/give bedrock ')); assert.equal(ITEMS.get('bedrock').maxStack,64);
 });

@@ -1,8 +1,9 @@
 export const WORLD_VERSION = 3;
+export const GENERATOR_VERSION = 2;
+export const supportedGenerator = version => version === 1 || version === GENERATOR_VERSION;
 export const FLAT_LAYERS = Object.freeze(['bedrock', 'dirt', 'dirt', 'grass.block']);
 export const canonicalBlockId = id => id === 'test.block' ? 'dirt' : id;
-// Compatibility for the existing programmatic data helpers; no browser save
-// store or save UI is introduced. Clone input so importing cannot mutate it.
+// Clone snapshots so loading or migrating them cannot mutate stored data.
 export function migrateLegacyItems(value) {
   if (typeof value === 'string') return canonicalBlockId(value);
   if (Array.isArray(value)) return value.map(migrateLegacyItems);

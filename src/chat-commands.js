@@ -1,4 +1,6 @@
-﻿import { DEFAULT_SETTINGS } from './player-settings.js';
+import { MOB_TYPES } from './mob-system.js';
+import { TIME_PRESETS, WORLD_RULE_DEFAULTS, validRandomTickSpeed } from './world-clock.js';
+import { DEFAULT_SETTINGS } from './player-settings.js';
 
 import { ITEMS } from './inventory.js';
 // One registry drives parsing, help, and Tab completions.
@@ -11,6 +13,9 @@ export const COMMANDS = Object.freeze([
   { name: '/falldamage', setting: 'falldamage', label: 'Fall damage', unit: 'multiplier', min: 0, max: 255, description: 'Fall damage multiplier' },
   { name: '/default', action: 'defaults', description: 'Reset all player settings' },
   { name: '/tp', action: 'teleport', usage: '/tp <x> <y> <z>', description: 'Teleport feet (~ for relative)' },
+  { name: '/summon', action: 'summon', usage: '/summon <mob> [x y z]', description: 'Summon a mob' },
+  { name: '/time', action: 'time', usage: '/time [set <ticks|preset> | query daytime]', description: 'Show the current tick or set the time' },
+  { name: '/gamerule', action: 'gamerule', usage: '/gamerule <rule> [value]', description: 'Set world rules' },
   { name: '/give', action: 'give', usage: '/give <item> [quantity]', description: 'Give items' },
   { name: '/gamemode', action: 'gamemode', usage: '/gamemode <mode>', description: 'Survival / Creative' },
   { name: '/devmode', action: 'developer', description: 'Enable developer mode' },
@@ -31,11 +36,38 @@ export function commandCompletions(text) {
   const command = COMMANDS.find(item => item.name === `/${prefix.toLowerCase()}`);
   if (command?.action === 'gamemode') return ['survival', 'creative'].filter(mode => mode.startsWith(argument.toLowerCase())).map(mode => `/gamemode ${mode}`);
   if (command?.action === 'teleport') return '~ ~ ~'.startsWith(argument) ? [`/tp ~ ~ ~`] : [];
+  if (command?.action === 'summon') {
+    const [type, coordinates] = argument.toLowerCase().split(/\s+(.+)?/);
+    if (MOB_TYPES.includes(type) && /\s/.test(argument)) {
+      return '~ ~ ~'.startsWith(coordinates ?? '') ? ['/summon ' + type + ' ~ ~ ~'] : [];
+    }
+    return MOB_TYPES.filter(id => id.startsWith(type)).map(id => '/summon ' + id + ' ');
+  }
+  if (command?.action === 'time') {
+    const options = ['set ', 'query ', 'query daytime', ...Object.keys(TIME_PRESETS).map(name => 'set ' + name)];
+    return options.filter(option => option.startsWith(argument.toLowerCase())).map(option => '/time ' + option);
+  }
+  if (command?.action === 'gamerule') {
+    return Object.keys(WORLD_RULE_DEFAULTS).flatMap(rule => typeof WORLD_RULE_DEFAULTS[rule] === 'boolean'
+      ? [`${rule} `, `${rule} true`, `${rule} false`] : [`${rule} `])
+      .filter(option => option.toLowerCase().startsWith(argument.toLowerCase())).map(option => '/gamerule ' + option);
+  }
   if (command?.action === 'give') return /\s/.test(argument) ? [] : [...ITEMS.keys()]
-    .filter(id => id.startsWith(argument.toLowerCase())).map(id => `/give ${id} `);
+    .filter(id => id.startsWith(argument.toLowerCase()) || argument.toLowerCase() === 'bed' && ITEMS.get(id).tags?.includes('beds'))
+    .map(id => `/give ${id} `);
   if (!command?.setting || /\s/.test(argument)) return [];
   return 'default'.startsWith(argument.toLowerCase()) ? [`${command.name} default`] : [];
 }
+function parseCoordinates(values, origin) {
+  const number = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?';
+  const coordinate = `(?:${number}|~(?:${number})?)`;
+  const whitespace = new RegExp(`^(${coordinate})\\s+(${coordinate})\\s+(${coordinate})$`, 'i');
+  const commas = new RegExp(`^(${coordinate})\\s*,\\s*(${coordinate})\\s*,\\s*(${coordinate})$`, 'i');
+  const match = whitespace.exec(values) ?? commas.exec(values);
+  return match?.slice(1).map((value, index) => value.startsWith('~')
+    ? origin[['x', 'y', 'z'][index]] + Number(value.slice(1) || 0) : Number(value));
+}
+
 export function applyCommand(service, text) {
   const [name, ...args] = text.split(/\s+/);
   const command = COMMANDS.find(item => item.name === name.toLowerCase());
@@ -50,6 +82,52 @@ export function applyCommand(service, text) {
     }
     service.reply(`Game mode set to ${service.controller.gameMode === 'creative' ? 'Creative' : 'Survival'}.`); return;
   }
+  if (command.action === 'summon') {
+    const type = args[0]?.toLowerCase();
+    const values = text.slice(name.length).trim().slice(type?.length ?? 0).trim();
+    const coords = values ? parseCoordinates(values, service.controller.player) : null;
+    if (!MOB_TYPES.includes(type) || values && !coords?.every(Number.isFinite)) {
+      service.reply('Usage: /summon <' + MOB_TYPES.join('|') + '> [x y z]');
+      return;
+    }
+    const at = coords ? { x: coords[0], y: coords[1], z: coords[2] } : undefined;
+    const mob = service.controller.world?.mobs.summon(type, service.controller, at);
+    service.reply(mob ? (mob.definition.name ? 'Summoned ' + mob.definition.name : 'Summoned a ' + type) + '.' : 'Those coordinates are outside the supported world range.');
+    return;
+  }
+  if (command.action === 'time') {
+    const clock = service.controller.world?.clock;
+    const [verb, value] = args.map(arg => arg.toLowerCase());
+    if (clock && args.length === 0) { service.reply(String(clock.phase)); return; }
+    if (clock && args.length === 2) {
+      if (verb === 'query' && value === 'daytime') { service.reply(`Daytime is ${clock.phase}.`); return; }
+      if (verb === 'set' && clock.set(value)) { service.reply(`Set time to ${clock.dayTime} (daytime ${clock.phase}).`); return; }
+    }
+    service.reply('Use /time, /time set <ticks|preset>, or /time query daytime.');
+    return;
+  }
+  if (command.action === 'gamerule') {
+    const world = service.controller.world;
+    const [name, value] = args.map(arg => arg.toLowerCase());
+    const rule = Object.keys(WORLD_RULE_DEFAULTS).find(candidate => candidate.toLowerCase() === name);
+    if (!world || !rule || args.length > 2) {
+      service.reply(`Use /gamerule <rule> [value]. Rules: ${Object.keys(WORLD_RULE_DEFAULTS).join(', ')}.`);
+      return;
+    }
+    if (value !== undefined) {
+      if (rule === 'randomTickSpeed') {
+        if (!/^\d+$/.test(value) || !validRandomTickSpeed(Number(value))) {
+          service.reply('Use /gamerule randomTickSpeed <integer from 0 to 12>.'); return;
+        }
+        world[rule] = Number(value);
+      } else {
+        if (value !== 'true' && value !== 'false') { service.reply(`Use /gamerule ${rule} [true|false].`); return; }
+        world[rule] = value === 'true';
+      }
+    }
+    service.reply(`${rule} is ${world[rule]}.`);
+    return;
+  }
   if (command.action === 'give') {
     if (!ITEMS.has(args[0])) { service.reply('Unknown item ID. Use /give <item> [quantity]; Tab lists matching IDs.'); return; }
     if (args.length > 2 || (args[1] !== undefined && !/^\+?\d+$/.test(args[1])) || BigInt(args[1] ?? '1') <= 0n) {
@@ -60,15 +138,7 @@ export function applyCommand(service, text) {
     service.reply(`Gave ${amount} ${ITEMS.get(args[0]).name}.`); return;
   }
   if (command.action === 'teleport') {
-    const number = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?';
-    const values = text.slice(name.length).trim();
-    const coordinate = `(?:${number}|~(?:${number})?)`;
-    const whitespace = new RegExp(`^(${coordinate})\\s+(${coordinate})\\s+(${coordinate})$`, 'i');
-    const commas = new RegExp(`^(${coordinate})\\s*,\\s*(${coordinate})\\s*,\\s*(${coordinate})$`, 'i');
-    const match = whitespace.exec(values) ?? commas.exec(values);
-    const origin = { ...service.controller.player };
-    const coords = match?.slice(1).map((value, index) => value.startsWith('~')
-      ? origin[['x', 'y', 'z'][index]] + Number(value.slice(1) || 0) : Number(value));
+    const coords = parseCoordinates(text.slice(name.length).trim(), service.controller.player);
     if (!coords?.every(Number.isFinite)) { service.reply(`Usage: ${command.usage}`); return; }
     service.controller.teleport({ x: coords[0], y: coords[1], z: coords[2] });
     service.reply(`Teleported to ${coords.join(', ')}.`);
@@ -93,7 +163,7 @@ export function applyCommand(service, text) {
       : `${command.name} must be between ${command.min} and ${command.max}. See /help.`);
     return;
   }
-  const result = service.controller.configure(command.setting, value);
+  const result = service.controller.configure(command.setting, value, reset);
   if (!result.ok) { service.reply(result.error); return; }
   let reply = `${command.label} ${reset ? 'reset to default' : 'set to'} ${numberText(value)} ${command.unit}.`;
   if (command.setting === 'size') {

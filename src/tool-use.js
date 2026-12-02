@@ -1,21 +1,30 @@
 import { ITEMS } from './inventory.js';
+import { remainingDurability } from './stack-data.js';
 export function damageMainTool(controller,amount=1) {
-  const inv=controller.inventory,stack=inv.mainHand,item=ITEMS.get(stack?.id);
+  return damageSlot(controller, controller.inventory.selected, amount);
+}
+export function damageSlot(controller, slot, amount=1) {
+  const inv=controller.inventory,stack=inv.slots[slot],item=ITEMS.get(stack?.id);
   if(controller.gameMode==='creative'||!item?.durability||amount<=0)return false;
   stack.damage=(stack.damage??0)+amount;
-  if(stack.damage>item.durability)inv.slots[inv.selected]=null;
+  if (!remainingDurability(item, stack)) {
+    inv.slots[slot] = null;
+    controller.world?.onSound?.('tool.break');
+  }
   inv.changed();return true;
 }
-export function miningToolWear(controller,block) {
-  if(!(block.definition.hardness>0))return;
-  const type=ITEMS.get(controller.inventory.mainHand?.id)?.tool?.type;
-  const cost=type==='sword'?2:['pickaxe','axe','shovel'].includes(type)||type==='shears'&&block.definition.tags.includes('leaves')?1:0;
-  damageMainTool(controller,cost);
+export function miningWearCost(block, item) {
+  if (!(block.definition.hardness > 0)) return 0;
+  const type = item?.tool?.type;
+  return type === 'sword' ? 2 : ['pickaxe','axe','shovel'].includes(type)
+    || ['shears','hoe'].includes(type) && block.definition.tags.includes('leaves') ? 1 : 0;
 }
-export function useHoe(controller,world,hit) {
-  if(ITEMS.get(controller.inventory.mainHand?.id)?.tool?.type!=='hoe')return {handled:false,success:false};
-  if(!hit||hit.normal.y<0||!['dirt','grass.block'].includes(world.blockIdAt(hit.x,hit.y,hit.z))||world.hasBlock(hit.x,hit.y+1,hit.z))return {handled:true,success:false};
+export function miningToolWear(controller,block) {
+  damageMainTool(controller,miningWearCost(block, ITEMS.get(controller.inventory.mainHand?.id)));
+}
+export function useHoe(controller,world,hit,{ hand, slot }) {
+  if(!hit||hit.normal.y<0||!['dirt','grass.block'].includes(world.blockIdAt(hit.x,hit.y,hit.z))||world.hasBlock(hit.x,hit.y+1,hit.z))return false;
   const success=world.setBlock(hit.x,hit.y,hit.z,'farmland');
-  if(success){damageMainTool(controller,1);controller.requestSwing();}
-  return {handled:true,success};
+  if(success){damageSlot(controller,slot,1);controller.requestSwing(hand);}
+  return success;
 }

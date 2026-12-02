@@ -1,3 +1,4 @@
+import { shadeEntity } from './daylight-material.js';
 import { createSharedBlock } from './block-assets.js';
 import { EntityVisibility } from './entity-visibility.js';
 const SETTINGS = { bounds: { radius: .87, offset: { y: .5 } } };
@@ -12,6 +13,7 @@ export class FallingBlockRenderer {
       const y = e.previous.y+(e.y-e.previous.y)*alpha;
       mesh.position.set(e.x,y+.5,e.z);
       mesh.visible = this.visibility.evaluate({x:e.x,y,z:e.z},SETTINGS,this.state).visible;
+      if (mesh.visible && falling.world?.light) shadeEntity(mesh,falling.world,mesh.position);
     }
     for (const [id,mesh] of this.meshes) if (!live.has(id)) { this.scene.remove(mesh); this.meshes.delete(id); }
   }

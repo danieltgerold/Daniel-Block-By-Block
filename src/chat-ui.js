@@ -1,6 +1,12 @@
 ﻿import { ChatService, LocalPlayerProfile, SERVER_ID } from './chat.js';
 
 import { DeveloperSequence } from './developer-sequence.js';
+import { DEFAULT_BINDINGS, inputCode, KeyBindings } from './key-bindings.js';
+const movementActions = new Set(['forward', 'left', 'back', 'right', 'jump', 'sneak', 'sprint']);
+const worldActions = new Set(['attack', 'use', 'pick']);
+const inventoryAction = action => action === 'drop' || action === 'swap' || action?.startsWith('hotbar');
+const consume = event => { event.preventDefault(); event.stopImmediatePropagation(); };
+
 export const isTextEntry = target => Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"]'));
 
 // All game/chat/menu keyboard routing lives here, so text fields cannot leak
@@ -8,7 +14,7 @@ export const isTextEntry = target => Boolean(target?.closest?.('input, textarea,
 // production; tests inject only the browser capture/unlock boundaries.
 export class ChatUI {
   constructor({ document, window, controller, clearInput, requestCapture, requestUnlock,
-    onModeChange = () => {}, onCameraCycle = () => {}, onHitboxToggle = () => {}, inventoryUI = null, storage, createId, broadcast, now }) {
+    onModeChange = () => {}, onCameraCycle = () => {}, onHitboxToggle = () => {}, onGameAction = () => {}, inventoryUI = null, gameMenu = null, storage, bindings = new KeyBindings(storage), createId, broadcast, now, initialMode = 'menu' }) {
     this.document = document;
     this.window = window;
     this.controller = controller;
@@ -18,9 +24,9 @@ export class ChatUI {
     this.onModeChange = onModeChange;
     this.onCameraCycle = onCameraCycle;
     this.onHitboxToggle = onHitboxToggle;
-    this.inventoryUI = inventoryUI;
+    Object.assign(this, { inventoryUI, gameMenu, bindings, onGameAction });
     this.f3Held = false;
-    this.bHeld = false;
+    this.heldInputs = new Map();
     this.now = now ?? (() => performance.now());
     this.lastMessageAt = -Infinity;
     this.pointerLocked = false;
@@ -33,16 +39,25 @@ export class ChatUI {
     this.profile = new LocalPlayerProfile(storage, createId);
     this.service = new ChatService({ profile: this.profile, controller, broadcast });
     this.elements['player-name'].value = this.profile.player.displayName;
-    this.onKeyDown = event => this.handleKeyDown(event);
-    this.onKeyUp = event => {
-      if (event.code === 'F3') this.f3Held = false;
-      if (event.code === 'KeyB') this.bHeld = false;
-      controller.keyUp(event.code);
+    this.clearDebugKeys = () => { this.f3Held = false; this.heldInputs.clear(); };
+    this.onBlur = () => {
+      this.clearDebugKeys();
+      this.clearInput({ preserveMomentum: !this.controller?.vitals?.dead });
     };
-    window.addEventListener('keydown', this.onKeyDown, { capture: true });
-    window.addEventListener('keyup', this.onKeyUp);
+    this.onVisibilityChange = () => { if (document.hidden) this.onBlur(); };
+    this.inputListeners = {
+      keydown: event => this.handleKeyDown(event),
+      mousedown: event => this.handleMouseDown(event),
+      keyup: event => this.releaseInput(event),
+      mouseup: event => this.releaseInput(event),
+      contextmenu: event => { if (this.mode === 'playing') event.preventDefault(); },
+      blur: this.onBlur,
+    };
+    for (const [type, listener] of Object.entries(this.inputListeners)) window.addEventListener(type, listener, type !== 'blur');
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.elements['name-form'].addEventListener('submit', event => {
       event.preventDefault();
+      if (this.controller || this.mode !== 'title-settings' || this.gameMenu && this.gameMenu.page !== 'player') return;
       const field = this.elements['player-name'];
       const result = this.profile.rename(field.value);
       this.elements['name-error'].textContent = result.ok
@@ -53,6 +68,7 @@ export class ChatUI {
     this.elements['chat-form'].addEventListener('submit', event => {
       event.preventDefault();
       if (this.mode === 'chat') this.closeChat(true);
+      if (this.mode === 'sleeping') this.sendFromBed();
     });
     this.elements['resume-note'].addEventListener('click', () => this.resume());
     this.elements['chat-input'].addEventListener('input', () => {
@@ -60,34 +76,53 @@ export class ChatUI {
       this.renderCompletions(this.service.completions(this.elements['chat-input'].value));
     });
     this.unsubscribe = this.service.subscribe(() => { this.lastMessageAt = this.now(); this.renderHistory(); });
-    this.setMode('menu');
+    this.setMode(initialMode);
+  }
+
+  attachWorld(controller, inventoryUI = null) {
+    this.controller = this.service.controller = controller;
+    this.inventoryUI = inventoryUI;
+    this.pointerLocked = false;
+    this.clearDebugKeys();
+    this.developerSequence.index = 0;
+    this.service.messages.length = 0;
+    this.lastMessageAt = -Infinity;
+    this.elements['chat-input'].value = '';
+    this.renderHistory();
   }
 
   setMode(mode) {
     if (this.mode === mode) return;
     this.mode = mode;
-    if (mode !== 'playing') this.f3Held = this.bHeld = false;
-    if (mode !== 'chat') { this.completion = null; this.renderCompletions([]); }
-    this.clearInput({ preserveMomentum: !this.controller.vitals?.dead });
-    this.document.body.classList.toggle('chat-open', mode === 'chat');
+    if (mode !== 'playing') this.clearDebugKeys();
+    if (!this.chatOpen) { this.completion = null; this.renderCompletions([]); }
+    this.clearInput({ preserveMomentum: !this.controller?.vitals?.dead });
+    this.document.body.classList.toggle('chat-open', this.chatOpen);
+    this.document.body.classList.toggle('sleeping-chat', mode === 'sleeping');
     this.document.body.classList.toggle('inventory-open', mode === 'inventory');
     this.elements['resume-note'].hidden = mode !== 'ready';
     this.onModeChange(mode);
     this.renderHistory();
   }
 
+  get chatOpen() { return this.mode === 'chat' || this.mode === 'sleeping'; }
+  focusDraft() {
+    const field=this.elements['chat-input'];
+    field.focus({preventScroll:true});
+    field.setSelectionRange(field.value.length,field.value.length);
+    this.completion=null;
+    this.renderCompletions(this.service.completions(field.value));
+  }
+
   openChat(prefix = '') {
-    if (this.controller.vitals?.dead) return;
+    if (this.controller?.vitals?.dead) return;
     if (!['playing', 'ready'].includes(this.mode)) return;
     this.setMode('chat');
     this.pointerLocked = false;
     this.requestUnlock();
     const field = this.elements['chat-input'];
     field.value = prefix === '/' ? '/' : '';
-    field.focus({ preventScroll: true });
-    field.setSelectionRange(field.value.length, field.value.length);
-    this.completion = null;
-    this.renderCompletions(this.service.completions(field.value));
+    this.focusDraft();
   }
 
   closeChat(submit = false) {
@@ -100,7 +135,7 @@ export class ChatUI {
   }
 
   openInventory(size = 2) {
-    if (this.controller.vitals?.dead) return;
+    if (this.controller?.vitals?.dead) return;
     if (!this.inventoryUI || !['playing', 'ready'].includes(this.mode)) return;
     this.setMode('inventory'); this.pointerLocked = false; this.requestUnlock(); this.inventoryUI.open(size);
   }
@@ -112,8 +147,36 @@ export class ChatUI {
     this.setMode('inventory'); this.pointerLocked = false; this.requestUnlock(); this.inventoryUI.openFurnace(entity);
   }
 
+  setSleeping(sleeping) {
+    const field=this.elements['chat-input'];
+    if (sleeping) {
+      field.value='';
+      this.setMode('sleeping');
+      this.pointerLocked = false;
+      this.requestUnlock();
+      this.focusDraft();
+    } else if (this.mode === 'sleeping') {
+      if (field.value && !this.leavingBed && !this.controller.vitals?.dead) {
+        this.setMode('chat'); this.focusDraft();
+      } else {
+        field.value=''; field.blur(); this.setMode('ready');
+      }
+    }
+  }
+  leaveBed() {
+    this.leavingBed=true;
+    try { this.controller.leaveBed(); } finally { this.leavingBed=false; }
+    this.resume();
+  }
+  sendFromBed() {
+    const field=this.elements['chat-input'], message=field.value;
+    field.value=''; this.completion=null; this.renderCompletions([]);
+    this.service.submit(message);
+    if (this.mode==='sleeping') field.focus({preventScroll:true});
+  }
   resume() {
-    if (this.mode === 'chat' || this.mode === 'inventory' || this.mode === 'death') return;
+    if (!this.controller) return;
+    if (['sleeping','chat','inventory','death','sign','companion'].includes(this.mode)) return;
     // Capture may be denied after Escape's browser unlock gesture. In that case
     // stay ready, with a real click-to-resume button instead of opening the menu.
     Promise.resolve(this.requestCapture()).catch(() => {
@@ -122,9 +185,10 @@ export class ChatUI {
   }
 
   onPointerLockChange(locked) {
+    if (!this.controller) { if (locked) this.requestUnlock(); return; }
     this.pointerLocked = locked;
     if (locked) {
-      if (this.mode === 'chat' || this.mode === 'inventory' || this.mode === 'death') { this.requestUnlock(); return; }
+      if (['sleeping','chat','inventory','death','sign','companion'].includes(this.mode)) { this.requestUnlock(); return; }
       this.setMode('playing');
     } else if (this.mode === 'playing') {
       this.setMode('menu');
@@ -132,6 +196,8 @@ export class ChatUI {
   }
 
   pause() {
+    if (!this.controller) return;
+    if (this.mode === 'sleeping') { this.clearDebugKeys(); return; }
     if (this.mode === 'death') { this.requestUnlock(); return; }
     if (this.mode === 'inventory') this.inventoryUI?.close();
     this.elements['chat-input'].value = '';
@@ -143,86 +209,125 @@ export class ChatUI {
   }
 
   handleKeyDown(event) {
-    if (this.mode === 'death') {
-      if (event.code === 'F3' || event.code === 'F5' || event.key === 'Escape') event.preventDefault();
-      event.stopPropagation(); return;
+    const { code } = event, escape = event.key === 'Escape' || code === 'Escape';
+    if (['menu', 'title-settings'].includes(this.mode) && this.gameMenu?.handleKeyDown(event)) { consume(event); return; }
+    if (!this.controller) return;
+    if (this.mode === 'companion') return;
+    const debugKey = code === 'F3' || event.key === 'F3';
+    const action = this.bindings.action(code, this.f3Held);
+    if (this.mode === 'sleeping') {
+      if (escape) { consume(event); if (!event.repeat) this.leaveBed(); return; }
+      if (debugKey || code==='F5' || action==='camera') { consume(event); return; }
+      if (event.target===this.elements['chat-input']) {
+        if (event.key==='Tab') { consume(event); this.complete(event.shiftKey); }
+        else if (!event.isComposing && event.key==='Enter') { consume(event); if (!event.repeat) this.sendFromBed(); }
+      }
+      return;
     }
-    if (this.mode === 'playing' && !isTextEntry(event.target)) {
-      if (event.code === 'F3') {
-        event.preventDefault(); event.stopPropagation();
-        this.developerSequence.feed(event);
-        if (!event.repeat) this.f3Held = true;
-        return;
-      }
-      if (event.code === 'KeyB') {
-        const wasHeld = this.bHeld;
-        this.bHeld = true;
-        if (this.f3Held) {
-          event.preventDefault(); event.stopPropagation();
-          this.developerSequence.feed(event);
-          if (!event.repeat && !wasHeld) this.onHitboxToggle();
-          return;
-        }
-      }
+    if (this.mode === 'death') {
+      if (escape || debugKey || action === 'camera' || code === 'F5') consume(event);
+      else event.stopPropagation();
+      return;
+    }
+    if (this.mode === 'playing' && debugKey) {
+      if (!event.repeat) this.f3Held = true;
+      this.developerSequence.feed(event);
+      consume(event); return;
     }
     if (this.developerSequence.feed(event)) {
-      event.preventDefault(); event.stopPropagation();
+      consume(event);
       if (this.controller.enableDeveloperMode()) this.service.reply('You have entered developer mode.');
       return;
     }
-    if (this.developerSequence.index > 0 && !isTextEntry(event.target)) {
-      event.preventDefault(); event.stopPropagation(); return;
+    if (this.developerSequence.index > 0 && !isTextEntry(event.target) && (!action || DEFAULT_BINDINGS[action] === code)) {
+      consume(event); return;
     }
     if (this.mode === 'inventory') {
-      if (isTextEntry(event.target) && event.key !== 'Escape') {
-        if (this.inventoryUI?.creative?.handleKey(event, true)) event.preventDefault();
-        event.stopPropagation();
-        if (event.code === 'F3' || event.code === 'F5') event.preventDefault();
-        return;
+      if (this.inventoryUI?.creative?.active && (code === 'Tab'
+        || ['Enter','Space'].includes(code) && event.target.closest?.('[data-creative-tab], [data-destroy]'))) {
+        event.stopPropagation(); return;
       }
-      event.preventDefault(); event.stopPropagation();
-      if (!event.repeat && (event.code === 'KeyE' || event.key === 'Escape')) this.closeInventory();
-      else this.inventoryUI?.handleKey(event);
+      if (isTextEntry(event.target) && !escape) {
+        if (debugKey || code === 'F5') event.preventDefault();
+        event.stopPropagation(); return;
+      }
+      consume(event);
+      if (escape || action === 'inventory') { if (!event.repeat) this.closeInventory(); }
+      else this.inventoryUI?.handleKey(this.inventoryEvent(action, event));
       return;
     }
     if (this.mode === 'chat') {
-      if (event.key === 'Tab') {
-        event.preventDefault(); event.stopPropagation(); this.complete(event.shiftKey); return;
-      }
-      if (event.code === 'F5' || event.code === 'F3') { event.preventDefault(); event.stopPropagation(); return; }
-      if (!event.isComposing && (event.key === 'Enter' || event.key === 'Escape')) {
-        event.preventDefault(); event.stopPropagation();
-        if (!event.repeat) this.closeChat(event.key === 'Enter');
+      if (event.key === 'Tab') { consume(event); this.complete(event.shiftKey); return; }
+      if (code === 'F5' || debugKey) { consume(event); return; }
+      if (!event.isComposing && (event.key === 'Enter' || escape)) {
+        consume(event);
+        if (!event.repeat) this.closeChat(!escape);
       }
       return;
     }
-    if (isTextEntry(event.target)) {
-      if (event.code === 'F5' || event.code === 'F3') { event.preventDefault(); event.stopPropagation(); }
+    if (isTextEntry(event.target) || !['playing', 'ready'].includes(this.mode)) return;
+    if (escape && this.mode === 'playing') {
+      consume(event);
+      if (!event.repeat) this.pause();
       return;
     }
-    if (!['playing', 'ready'].includes(this.mode)) return;
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
-      if (event.code === 'KeyT' || event.key === '/') {
-        event.preventDefault(); event.stopPropagation();
-        if (!event.repeat) this.openChat(event.key === '/' ? '/' : '');
-        return;
+    if (event.isComposing) return;
+    if (this.pressAction(action, code, event) || this.mode === 'playing' && code === 'F5') consume(event);
+  }
+
+  inventoryEvent(action, event) {
+    const code = inventoryAction(action) || action === 'chat' ? DEFAULT_BINDINGS[action]
+      : ['ArrowUp', 'ArrowDown'].includes(event.code) ? event.code : undefined;
+    return { code, repeat: event.repeat, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey };
+  }
+
+  handleMouseDown(event) {
+    if (this.mode === 'menu' || this.mode === 'title-settings') {
+      if (this.gameMenu?.handleMouseDown(event)) consume(event);
+      return;
+    }
+    const code = inputCode(event), action = this.bindings.action(code, this.f3Held);
+    if (this.mode === 'inventory') {
+      if (isTextEntry(event.target)) return;
+      if (action === 'inventory') { consume(event); this.closeInventory(); }
+      else if (inventoryAction(action) || action === 'chat') {
+        consume(event); this.inventoryUI?.handleKey(this.inventoryEvent(action, event));
       }
+    } else if (this.mode === 'playing' && this.pressAction(action, code, event)) consume(event);
+  }
+
+  pressAction(action, code, event) {
+    if (!action) return false;
+    const repeat = event.repeat || this.heldInputs.has(code);
+    if (action === 'chat' || action === 'command' || action === 'inventory') {
+      if ((action === 'chat' || action === 'command') && (event.ctrlKey || event.metaKey || event.altKey)
+        && !/^(Control|Meta|Alt)/.test(code)) return false;
+      if (!repeat) {
+        if (action === 'inventory') this.openInventory();
+        else this.openChat(action === 'command' ? '/' : '');
+      }
+      return true;
     }
-    if (event.code === 'KeyE') {
-      event.preventDefault(); event.stopPropagation(); if (!event.repeat) this.openInventory(); return;
+    if (this.mode !== 'playing') return false;
+    if (inventoryAction(action)) this.inventoryUI?.gameplayKey(this.inventoryEvent(action, event));
+    else if (!repeat) {
+      this.heldInputs.set(code, action);
+      if (movementActions.has(action)) this.controller.keyDown(DEFAULT_BINDINGS[action]);
+      else if (worldActions.has(action)) this.onGameAction(action, true);
+      else if (action === 'camera') this.onCameraCycle();
+      else if (action === 'hitboxes') this.onHitboxToggle();
     }
-    if (this.mode !== 'playing') return;
-    if (this.inventoryUI?.gameplayKey(event)) { event.preventDefault(); event.stopPropagation(); return; }
-    if (event.key === 'Escape') {
-      event.preventDefault(); event.stopPropagation(); this.pause(); return;
-    }
-    if (event.code === 'F5') {
-      event.preventDefault(); event.stopPropagation();
-      if (!event.repeat) this.onCameraCycle();
-      return;
-    }
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyR'].includes(event.code)) event.preventDefault();
-    this.controller.keyDown(event.code, event.repeat);
+    return true;
+  }
+
+  releaseInput(event) {
+    const code = inputCode(event);
+    if (code === 'F3' || event.key === 'F3') this.f3Held = false;
+    const action = this.heldInputs.get(code);
+    if (!action) return;
+    this.heldInputs.delete(code);
+    if (movementActions.has(action)) this.controller.keyUp(DEFAULT_BINDINGS[action]);
+    if (worldActions.has(action)) this.onGameAction(action, false);
   }
 
   complete(reverse = false) {
@@ -272,10 +377,10 @@ export class ChatUI {
   }
 
   renderHistory() {
-    if (this.mode === 'menu' && this.controller.developerMode) {
+    if (this.mode === 'menu' && this.controller?.developerMode) {
       this.document.getElementById('start-note').textContent = '<server>: You have entered developer mode.';
     }
-    const open = this.mode === 'chat';
+    const open = this.chatOpen;
     const panel = this.elements['chat-panel'];
     panel.classList.toggle('is-open', open);
     this.elements['chat-form'].hidden = !open;
@@ -294,18 +399,18 @@ export class ChatUI {
   }
 
   updateVisibility(time = this.now()) {
-    const open = this.mode === 'chat';
+    const open = this.chatOpen;
     const age = time - this.lastMessageAt;
     const opacity = open ? 1 : Math.max(0, Math.min(1, 1 - (age - 10_000) / 1000));
     const panel = this.elements['chat-panel'];
-    const hidden = this.mode === 'menu' || this.mode === 'death' || (!open && (this.service.messages.length === 0 || opacity === 0));
+    const hidden = ['menu', 'death', 'title', 'title-settings'].includes(this.mode) || (!open && (this.service.messages.length === 0 || opacity === 0));
     if(panel.hidden!==hidden)panel.hidden=hidden;
     if(panel.style.opacity!==String(opacity))panel.style.opacity=String(opacity);
   }
 
   dispose() {
-    this.window.removeEventListener('keydown', this.onKeyDown, { capture: true });
-    this.window.removeEventListener('keyup', this.onKeyUp);
+    for (const [type, listener] of Object.entries(this.inputListeners)) this.window.removeEventListener(type, listener, type !== 'blur');
+    this.document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.unsubscribe();
   }
 }

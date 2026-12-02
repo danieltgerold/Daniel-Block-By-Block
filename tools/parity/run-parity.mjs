@@ -182,6 +182,28 @@ async function world(context, core, read) {
   requireValue(queries.every((row, i) => number(row[0]) === i), 'Duplicate or missing world cases');
 }
 
+async function generatedTerrain(context, core, read) {
+  const rows = await table(read,'terrain/blocks.csv','seed,hash,x,y,z,id,biome');
+  requireValue(rows.length > 100, 'Generated terrain fixture is missing coverage');
+  let active;
+  for (let i=0;i<rows.length;i++) {
+    const [seed,expectedHash,x,y,z,id,biome] = rows[i];
+    if (active !== seed) {
+      core.resetGenerated(seed);
+      active = seed;
+    }
+    const actualHash = core.terrainSeedHash(seed);
+    const actual = core.blockIdAt(number(x),number(y),number(z)) ?? 'air';
+    const actualBiome=core.biomeAt(number(x),number(z));
+    if (actual !== id || actualHash !== number(expectedHash) || actualBiome !== number(biome)) {
+      context.mismatchCount++;
+      if (context.mismatches.length < 100) context.mismatches.push({ suite:'terrain',scenario:seed,row:i+2,
+        expected:[id,number(expectedHash),number(biome)],actual:[actual,actualHash,actualBiome] });
+    }
+  }
+  return rows.length;
+}
+
 /** Throws on malformed references; numerical divergence is returned with location. */
 export async function runParity(core, readText) {
   requireValue(core && typeof readText === 'function', 'Core and fixture reader are required');
@@ -200,5 +222,6 @@ export async function runParity(core, readText) {
   await raycast(context, core, readText);
   await trig(context, core, readText);
   await world(context, core, readText);
-  return { checked: context.checked, mismatchCount: context.mismatchCount, mismatches: context.mismatches };
+  const terrainChecked = await generatedTerrain(context,core,readText);
+  return { checked: context.checked, terrainChecked, mismatchCount: context.mismatchCount, mismatches: context.mismatches };
 }

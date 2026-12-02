@@ -89,7 +89,9 @@ test('resolution and tilt preferences persist without changing HUD scale, and st
   assert.equal(resized,1);near(p.damageTilt,0);p.dispose();p=new RenderPreferences(document,window.localStorage);near(p.pixelRatio(2),.75);near(p.damageTilt,0);assert.equal(document.querySelector('#crosshair svg').getAttribute('width'),'15');
   const w=new VoxelWorld(),scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(75,16/9,.05,500);camera.position.set(.5,5.62,2.5);camera.lookAt(.5,4,-10);const chunks=new ChunkRenderer(w,scene,getBlockMaterials('dirt'),{viewDistance:32});t.after(()=>chunks.dispose());
   for(let i=0;i<20;i++)chunks.update(camera);let queries=0;const bounds=w.chunkBounds.bind(w);w.chunkBounds=(...args)=>{queries++;return bounds(...args);};chunks.update(camera);assert.equal(queries,0);
-  camera.rotation.y+=.1;chunks.update(camera);assert.ok(queries>0);queries=0;camera.fov=90;camera.updateProjectionMatrix();chunks.update(camera);assert.ok(queries>0);
+  const candidates=chunks.candidates;
+  camera.rotation.y+=.01;chunks.update(camera);assert.equal(chunks.candidates,candidates);assert.equal(queries,0);
+  camera.fov=90;camera.updateProjectionMatrix();chunks.update(camera);assert.equal(chunks.candidates,candidates);
   w.setBlock(0,4,-1,'stone');queries=0;chunks.update(camera);assert.ok(queries>0);w.setBlock(0,5,-1,'water');queries=0;chunks.update(camera);assert.ok(queries>0);
   for(let i=0;i<20;i++)chunks.update(camera);queries=0;chunks.update(camera);assert.equal(queries,0);
 });

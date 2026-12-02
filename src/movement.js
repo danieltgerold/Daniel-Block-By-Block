@@ -1,14 +1,22 @@
-﻿// Position is in blocks (1 block = 1 meter); velocity is blocks per physics tick.
+import { safeBedExit, tickSleep, wakePlayer } from './bed.js';
+import { tickHazards } from './living-effects.js';
+import { takePlayerHit } from './armor-combat.js';
+import { PLAYER_STANDING_HEIGHT, playerBounds } from './voxel-world.js';
+import { Melee } from './melee.js';
+// Position is in blocks (1 block = 1 meter); velocity is blocks per physics tick.
 // y is always the player's feet. Constants follow the requested Java rules.
-import { createPlayerAnimation, tickPlayerAnimation, tickHeldItemAnimation, interpolatePlayerAnimation } from './player-animation.js';
+import { createPlayerAnimation, lerpAngle, tickPlayerAnimation, tickHeldItemAnimation, interpolatePlayerAnimation } from './player-animation.js';
+import { boatLookYaw } from './boats.js';
 import { DEFAULT_SETTINGS, DEFAULT_WALK_SPEED, effectiveSettings, jumpVelocityForHeight } from './player-settings.js';
 import { protectSneakingEdge } from './player-posture.js';
 import { PlayerInventory } from './inventory.js';
 import { DroppedItems } from './dropped-items.js';
 import { PlayerVitals } from './player-vitals.js';
+import { BowUse } from './bow-use.js';
 import { FoodUse } from './food-use.js';
 import { PlayerReactions } from './player-reactions.js';
 import { canEscapeWater, WATER_EDGE } from './water-edge.js';
+import { DIRECTIONS } from './block-shapes.js';
 export { DEFAULT_WALK_SPEED };
 export const MOVEMENT = Object.freeze({
   ticksPerSecond: 20,
@@ -32,7 +40,7 @@ export const MOVEMENT = Object.freeze({
   flyingVerticalAcceleration: 0.15,
   flyingVerticalDrag: 0.60,
   flyingFovMultiplier: 1.1,
-  playerHeight: 1.8,
+  playerHeight: PLAYER_STANDING_HEIGHT,
   eyeHeight: 1.62,
   crouchHeight: 1.5,
   crouchEyeHeight: 1.27,
@@ -60,8 +68,11 @@ export function stepPlayer(player, input = {}, world = null) {
   else if (input.toggleFlight) player.flying = !player.flying;
   const flying = player.flying;
   const scale = player.size ?? 1;
-  const medium = world?.fluids?.sample({ x: player.x - .3 * scale, y: player.y + .1 * scale, z: player.z - .3 * scale },
-    { x: player.x + .3 * scale, y: player.y + (player.crouching ? 1.4 : 1.7) * scale, z: player.z + .3 * scale });
+  const min = { x: player.x - .3 * scale, y: player.y + .1 * scale, z: player.z - .3 * scale };
+  const max = { x: player.x + .3 * scale, y: player.y + (player.crouching ? 1.4 : 1.7) * scale, z: player.z + .3 * scale };
+  const medium = world?.fluids?.sample(min, max);
+  const lava = !flying && Boolean(world?.lava?.sample(min, max).inWater);
+  player.inLava = lava;
   const wet = !flying && Boolean(medium?.inWater); player.inWater = Boolean(medium?.inWater);
   if (wet) { player.jumpInProgress = false; player.fallDistance = 0; }
   if (flying) { player.jumpInProgress = false; player.jumpCooldown = 0; player.fallDistance = 0; }
@@ -71,8 +82,9 @@ export function stepPlayer(player, input = {}, world = null) {
   // A block edit can remove last tick's support before the next tick begins.
   if (world && player.grounded && !world.isSupported(player)) player.grounded = false;
   const startedGrounded = player.grounded;
-  let forward = input.forward || 0;
-  let right = input.right || 0;
+  const slipperiness = startedGrounded ? world?.supportingBlock?.(player)?.definition.slipperiness ?? .6 : .6;
+  let forward = (input.forward || 0)*(input.useSlowdown ?? 1);
+  let right = (input.right || 0)*(input.useSlowdown ?? 1);
   player.sprinting = input.canSprint !== false && forward > 0 && (player.sprinting || ((flying || !player.crouching) && Boolean(input.sprint)));
 
   if (player.jumpCooldown > 0) player.jumpCooldown--;
@@ -81,7 +93,10 @@ export function stepPlayer(player, input = {}, world = null) {
   const size = player.size ?? 1;
   const launchVelocity = input.jumpVelocity ?? MOVEMENT.jumpVelocity * size;
   const swimJumpScale = launchVelocity / (MOVEMENT.jumpVelocity * size);
-  const takeoff = !flying && !wet && Boolean(input.jump) && launchVelocity > 0 && startedGrounded && player.jumpCooldown === 0;
+  const canClimb = !flying && !wet && !lava;
+  const climbable = canClimb ? world?.climbableAt?.(player) : null;
+  const ladder = climbable?.id === 'ladder';
+  const takeoff = canClimb && !ladder && Boolean(input.jump) && launchVelocity > 0 && startedGrounded && player.jumpCooldown === 0;
   const yaw = input.yaw || 0;
   const sinYaw = Math.sin(yaw);
   const cosYaw = Math.cos(yaw);
@@ -102,6 +117,7 @@ export function stepPlayer(player, input = {}, world = null) {
     }
   }
   if (flying) player.vy += (Number(Boolean(input.jump)) - Number(Boolean(input.crouch))) * MOVEMENT.flyingVerticalAcceleration * size;
+  if (lava && input.jump) player.vy += .04 * size * swimJumpScale;
   if (wet) {
     if (input.jump) player.vy += .04 * size * swimJumpScale;
     player.vx += medium.x * .014 * size; player.vy += medium.y * .014 * size; player.vz += medium.z * .014 * size;
@@ -111,12 +127,12 @@ export function stepPlayer(player, input = {}, world = null) {
   const sneak = player.crouching && !flying ? 0.30 : 1;
   forward *= sneak * MOVEMENT.diagonalAdjustment;
   right *= sneak * MOVEMENT.diagonalAdjustment;
-  const length = Math.sqrt(forward * forward + right * right);
+  const length = Math.sqrt(forward*forward+right*right);
   if (length > 1) { forward /= length; right /= length; }
   let acceleration = startedGrounded
     ? (player.sprinting ? MOVEMENT.groundSprintAcceleration : MOVEMENT.groundWalkAcceleration)
     : (player.sprinting ? MOVEMENT.airSprintAcceleration : MOVEMENT.airWalkAcceleration);
-  if (wet) acceleration = .02 * (input.walkSpeedScale ?? size);
+  if (wet || lava) acceleration = .02 * (input.walkSpeedScale ?? size);
   else if (flying) {
     // Flight is a separate ability speed, scaled by size. /speed continues to
     // control walking; the 0.98 input shaping gives 10.8889 blocks/s in flight.
@@ -126,14 +142,24 @@ export function stepPlayer(player, input = {}, world = null) {
     acceleration *= input.walkSpeedScale ?? 1;
   }
   // Only new acceleration is rotated by yaw; momentum stays in world space.
-  player.vx += (right * cosYaw - forward * sinYaw) * acceleration;
-  player.vz += (-right * sinYaw - forward * cosYaw) * acceleration;
+  if (startedGrounded && !flying && !wet && !lava) acceleration *= (.6 / slipperiness)**3;
+  const moveX = right * cosYaw - forward * sinYaw;
+  const moveZ = -right * sinYaw - forward * cosYaw;
+  if (climbable && !takeoff) {
+    const [nx,,nz] = DIRECTIONS[climbable.state.facing ?? 'north'];
+    const intoLadder = ladder && nx*moveX + nz*moveZ < -1e-7;
+    if (ladder && input.crouch) player.vy = 0;
+    else player.vy = input.jump || intoLadder ? .2*size : Math.max(player.vy,input.crouch ? 0 : -.15*size);
+  }
+  player.vx += moveX * acceleration;
+  player.vz += moveZ * acceleration;
 
   // 3. Move, resolve the floor, then apply drag using the PREVIOUS grounded state.
+  const entrySpeed = Math.max(0, -player.vy);
   let waterCollision = null;
   if (world) {
     let requested = { x: player.vx, z: player.vz };
-    if (input.crouch && !wet && !flying && !takeoff && player.vy <= 0 && (startedGrounded || world.supportProbe(player))) {
+    if (input.crouch && !wet && !lava && !flying && !takeoff && player.vy <= 0 && (startedGrounded || world.supportProbe(player))) {
       requested = protectSneakingEdge(world, player, requested.x, requested.z);
     }
     const motion = world.movePlayer(player, { ...requested, y: player.vy }, 0.3 * size,
@@ -143,13 +169,13 @@ export function stepPlayer(player, input = {}, world = null) {
     if (motion.blocked.x || requested.x !== player.vx) player.vx = 0;
     if (motion.blocked.y) player.vy = 0;
     if (motion.blocked.z || requested.z !== player.vz) player.vz = 0;
-    player.speed = Math.sqrt(motion.moved.x * motion.moved.x + motion.moved.z * motion.moved.z) * MOVEMENT.ticksPerSecond;
+    player.speed = Math.sqrt(motion.moved.x*motion.moved.x+motion.moved.z*motion.moved.z) * MOVEMENT.ticksPerSecond;
     player.grounded = motion.grounded;
   } else {
     player.x += player.vx;
     player.z += player.vz;
     player.y += player.vy;
-    player.speed = Math.sqrt(player.vx * player.vx + player.vz * player.vz) * MOVEMENT.ticksPerSecond;
+    player.speed = Math.sqrt(player.vx*player.vx+player.vz*player.vz) * MOVEMENT.ticksPerSecond;
     player.grounded = player.y <= 0 && player.vy <= 0;
     if (player.grounded) player.y = 0;
   }
@@ -178,9 +204,11 @@ export function stepPlayer(player, input = {}, world = null) {
   const enteredWater = world?.fluids?.sample({ x: player.x-.3*size, y: player.y+.1*size, z: player.z-.3*size },
     { x: player.x+.3*size, y: player.y+(player.crouching?1.4:1.7)*size, z: player.z+.3*size })?.inWater;
   player.inWater = Boolean(enteredWater ?? player.inWater);
+  player.waterEntrySpeed = player.inWater ? entrySpeed : 0;
+  player.climbing = canClimb && !player.inWater && Boolean(world?.climbableAt?.(player));
   const touchedWater = (previousY > player.y || player.damageFallDistance > 0) && world?.fluids?.touchesPath?.(
     {x:previousX,y:previousY,z:previousZ},player,.3*size,(player.crouching?1.5:1.8)*size);
-  if (flying || wet || player.inWater || touchedWater) {
+  if (flying || lava || wet || player.inWater || touchedWater || climbable || player.climbing) {
     player.damageFallDistance = 0;
     if (wet || player.inWater || touchedWater) player.fallDistance = player.landingFallDistance = 0;
   }
@@ -192,10 +220,10 @@ export function stepPlayer(player, input = {}, world = null) {
     }
   }
   if (flying && player.grounded) player.flying = false;
-  const drag = wet ? .8 : !flying && startedGrounded ? MOVEMENT.groundDrag : MOVEMENT.airDrag;
+  const drag = wet ? .8 : lava ? .5 : !flying && startedGrounded ? slipperiness * MOVEMENT.airDrag : MOVEMENT.airDrag;
   player.vx *= drag;
   player.vz *= drag;
-  player.vy = wet ? player.vy * .8 - .02 * size : flying ? player.vy * MOVEMENT.flyingVerticalDrag : (player.vy - MOVEMENT.gravity * size) * MOVEMENT.verticalDrag;
+  player.vy = wet ? player.vy * .8 - .02 * size : lava ? player.vy * .5 - .02 * size : flying ? player.vy * MOVEMENT.flyingVerticalDrag : (player.vy - MOVEMENT.gravity * size) * MOVEMENT.verticalDrag;
   if (player.grounded && player.vy < 0) player.vy = 0;
   // Java 1.12's edge impulse happens AFTER water retention/gravity. Setting it
   // once (rather than adding .3 before drag) preserves its intended strength.
@@ -225,6 +253,8 @@ export class MovementController {
     this.accumulator = 0;
     this.previous = snapshot(this.player);
     this.totalSteps = 0;
+    this.projectileLife = 0;
+    this.player.projectileLife = 0;
     this.heldKeys = new Set();
     this.lastForwardPressTick = -Infinity;
     this.lastSpacePressTick = -Infinity;
@@ -236,10 +266,23 @@ export class MovementController {
     this.placementRepeat = 0;
     this.inventory = new PlayerInventory({ onDrop: stack => this.throwItem(stack) });
     this.drops = new DroppedItems(world, this.inventory);
+    this.melee = new Melee(this);
     if (world) {
+      world.droppedItems = this.drops;
+      if (world.mobs?.companions) world.mobs.companions.controller = this;
       world.onDrop = (stack, at) => this.drops.spawn(stack.id, stack.count, at,{stack});
       world.getGameMode = () => this.gameMode;
       world.getPlayers = () => [this.player];
+      world.getPlayerAim = () => this.getAim?.() ?? {yaw:this.player.animation.aimYaw,pitch:this.player.animation.aimPitch};
+      world.playerWearsPumpkin = () => this.inventory.slots[36]?.id === 'carved.pumpkin';
+      world.isPlayerAlive = () => !this.vitals.dead;
+      world.hasHeldFood = id => Boolean(id && !this.vitals.dead && [this.inventory.mainHand, this.inventory.offhand].some(stack => stack?.id === id));
+      world.getLivingPlayer = () => this.vitals.dead || this.sleeping ? null : this.player;
+      world.getPlayerTarget = () => this.gameMode === 'survival' && !this.vitals.dead && !this.sleeping ? this.player : null;
+      world.hitPlayer = (damage, source, attacker,direction) => takePlayerHit(this,damage,source,attacker,direction);
+      world.teleportFromPearl = (owner, point, direction) => this.landPearl(owner,point,direction);
+      world.pickupArrow = () => this.inventory.capacity('arrow') > 0 && this.inventory.insert('arrow',1) === 0n;
+      world.onMobEffect = (mob, kind) => this.particles?.burst(kind, { x: mob.x, y: mob.y + mob.height, z: mob.z }, 6);
       for (const drop of world.pendingDrops?.splice(0) ?? []) world.onDrop(drop.stack, drop.at);
     }
     this.swingQueued = false;
@@ -248,9 +291,11 @@ export class MovementController {
     this.jumpLaunchVelocity = MOVEMENT.jumpVelocity;
     this.developerMode = false;
     this.gameMode = 'survival';
-    this.vitals = new PlayerVitals(); this.eating = new FoodUse(this); this.deathHandled = false;
+    this.customReach = false;
+    this.vitals = new PlayerVitals(); this.eating = new FoodUse(this); this.bow = new BowUse(this); this.deathHandled = false;
     this.reactions = new PlayerReactions(); this.deathEquipment = null;
     this.vitals.onDamage = () => this.reactions.hurt();
+    this.vitals.onDrown = () => this.particles?.bubbles(this.eyePosition(),this.size);
     if (world) {
       world.getPlayerData = () => this.savePlayer();
       const previousLoad = world.onLoad;
@@ -263,22 +308,38 @@ export class MovementController {
   get size() { return this.settings.size; }
   get defaultReach() { return this.gameMode === 'creative' ? 5 : DEFAULT_SETTINGS.reach; }
   get effective() { return effectiveSettings(this.settings); }
-  get eyeHeight() { return (this.player.crouching ? MOVEMENT.crouchEyeHeight : MOVEMENT.eyeHeight) * this.size; }
+  get eyeHeight() {
+    return (this.player.riding ? .92 : this.player.crouching ? MOVEMENT.crouchEyeHeight : MOVEMENT.eyeHeight) * this.size;
+  }
+  eyePosition() {
+    const {x,y,z} = this.player;
+    return {x,y:y+this.eyeHeight,z};
+  }
+  limitBoatAim(yaw, alpha = 1) {
+    const boat = this.player.riding;
+    return boat ? boatLookYaw(lerpAngle(boat.previous.yaw, boat.yaw, alpha), yaw) : yaw;
+  }
   enableDeveloperMode() { const changed = !this.developerMode; this.developerMode = true; return changed; }
   setGameMode(mode) {
     if (!['survival', 'creative'].includes(mode)) return false;
-    if (!this.configure('reach', mode === 'creative' ? 5 : DEFAULT_SETTINGS.reach).ok) return false;
+    if (!this.configure('reach', mode === 'creative' ? 5 : DEFAULT_SETTINGS.reach, true).ok) return false;
     this.gameMode = mode;
-    this.eating?.cancel(); this.player.fallDistance = this.player.damageFallDistance = this.player.landingDamageDistance = 0;
+    this.eating?.cancel(); this.bow?.cancel(); this.player.fallDistance = this.player.damageFallDistance = this.player.landingDamageDistance = 0;
     this.breaking?.cancel();
     this.lastSpacePressTick = -Infinity; this.flightToggles = 0;
     if (mode !== 'creative') this.player.flying = false;
     return true;
   }
-  configure(key, value) {
-    return this.configureSettings({ [key]: value });
+  configure(key, value, reset = false) {
+    const result = this.configureSettings({ [key]: value });
+    if (result.ok && key === 'reach') this.customReach = !reset;
+    return result;
   }
-  resetAllSettings() { return this.configureSettings({ ...DEFAULT_SETTINGS, reach: this.defaultReach }); }
+  resetAllSettings() {
+    const result = this.configureSettings({ ...DEFAULT_SETTINGS, reach: this.defaultReach });
+    if (result.ok) this.customReach = false;
+    return result;
+  }
   configureSettings(updates) {
     if (!Object.entries(updates).every(([key, value]) => Object.hasOwn(DEFAULT_SETTINGS, key)
       && Number.isFinite(value) && (key === 'size' ? value > 0 : value >= 0))) {
@@ -307,6 +368,7 @@ export class MovementController {
   }
   resetWalkSpeed() { this.setWalkSpeed(DEFAULT_WALK_SPEED); }
   interactionRay(feet = this.player, yaw = this.player.animation.aimYaw, pitch = this.player.animation.aimPitch) {
+    yaw = this.limitBoatAim(yaw);
     return { origin: { x: feet.x, y: feet.y + (feet.eyeHeight ?? feet.eyeOffset ?? this.eyeHeight), z: feet.z },
       direction: { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) }, reach: this.effective.reach };
   }
@@ -316,8 +378,10 @@ export class MovementController {
   }
 
   setMining(held) { this.miningHeld = held; if (!held) this.breaking?.cancel(); }
-  requestSwing() { this.swingQueued = true; }
-  lowerMainHand() { this.player.animation.equipHeight = 0; }
+  requestSwing(hand = 1) { this.swingQueued = hand; }
+  lowerHand(hand) {
+    this.player.animation[hand === -1 ? 'offhandEquipHeight' : 'equipHeight'] = 0;
+  }
   giveItem(id, count) {
     const remaining = this.inventory.insert(id, count);
     if (remaining) this.drops.spawn(id, remaining, { x: this.player.x, y: this.player.y + .2, z: this.player.z });
@@ -326,9 +390,33 @@ export class MovementController {
     const { yaw, pitch } = this.getAim?.() ?? { yaw: this.player.animation.aimYaw, pitch: this.player.animation.aimPitch };
     const ray = this.interactionRay(this.player, yaw, pitch);
     const angle = random() * Math.PI * 2, spread = random() * .02;
-    this.drops.spawn(stack.id, stack.count, { x: this.player.x, y: ray.origin.y - .3, z: this.player.z },
+    const dropped = this.drops.spawn(stack.id, stack.count, { x: this.player.x, y: ray.origin.y - .3, z: this.player.z },
       { thrown: true, stack, velocity: { x: ray.direction.x * .3 + Math.cos(angle) * spread,
         y: ray.direction.y * .3 + .1, z: ray.direction.z * .3 + Math.sin(angle) * spread } });
+    if (dropped) this.world?.onSound?.('item.drop');
+  }
+  throwProjectile(slot, hand, yaw, pitch) {
+    const stack = this.inventory.slots[slot], kind = stack?.id;
+    if (!kind || kind === 'ender.pearl' && this.totalSteps < (this.pearlReadyAt ?? 0)) return false;
+    const {origin,direction} = this.interactionRay(this.player,yaw,pitch);
+    origin.y -= .1;
+    if (!this.world.arrows.throw(kind,origin,direction,this.player)) return false;
+    if (kind === 'ender.pearl') this.pearlReadyAt = this.totalSteps + 20;
+    if (this.gameMode !== 'creative') this.inventory.consumeSlot(slot);
+    this.requestSwing(hand); this.lowerHand(hand);
+    return true;
+  }
+  landPearl(owner, point, direction) {
+    if (owner !== this.player || this.vitals.dead) return false;
+    const back = {x:point.x-direction.x*.25,y:point.y-direction.y*.25,z:point.z-direction.z*.25};
+    for (const [base, dx,dy,dz] of [[point,0,0,0],[back,0,0,0],[back,0,.25,0],[back,.3,0,0],[back,-.3,0,0],[back,0,0,.3],[back,0,0,-.3],[back,0,1,0]]) {
+      const at = {...this.player,x:base.x+dx,y:base.y+dy,z:base.z+dz};
+      if (this.world.intersectsPlayer(at)) continue;
+      this.teleport(at);
+      if (this.gameMode !== 'creative') this.world.hitPlayer?.(5,'pearl');
+      return true;
+    }
+    return false;
   }
   pickBlock(yaw, pitch) {
     const hit = this.targetBlock(this.player, yaw, pitch);
@@ -337,8 +425,9 @@ export class MovementController {
     return block ? this.inventory.pick(block.definition.id, { creative: this.gameMode === 'creative' }) : false;
   }
   clearHeldInputs() {
+    this.boatControls = null;
     this.breaking?.cancel();
-    this.eating?.cancel();
+    this.eating?.cancel(); this.bow?.cancel();
     this.heldKeys.clear(); this.lastForwardPressTick = this.lastSpacePressTick = -Infinity;
     this.flightToggles = 0; this.sprintRequested = false; this.miningHeld = false;
     this.placementHeld = false; this.placementPresses = this.placementRepeat = 0; this.swingQueued = false;
@@ -385,9 +474,36 @@ export class MovementController {
     };
   }
 
+  resetBoatMotion() {
+    const player = this.player;
+    player.vx = player.vy = player.vz = player.speed = 0;
+    player.fallDistance = player.landingFallDistance = player.damageFallDistance = player.landingDamageDistance = 0;
+    player.flying = player.crouching = player.sprinting = player.climbing = player.jumpInProgress = false;
+    player.grounded = false;
+    player.eyeOffset = this.eyeHeight;
+  }
+
+  followBoat(seat, yaw) {
+    const player = this.player;
+    Object.assign(player, seat);
+    this.resetBoatMotion();
+    const { min, max } = playerBounds(player);
+    player.inWater = this.world.fluids.sample(min, max).inWater;
+    player.animation.torsoYaw = yaw;
+    player.animation.aimYaw = boatLookYaw(yaw, player.animation.aimYaw);
+  }
+
+  leaveBoat(exit) {
+    this.player.riding = null;
+    this.boatControls = null;
+    if (exit) Object.assign(this.player, { x:exit.x, y:exit.y, z:exit.z });
+    this.resetBoatMotion();
+    if (exit) this.player.grounded = exit.grounded ?? false;
+  }
+
   update(frameSeconds, input = {}) {
     if (this.vitals.dead) this.die();
-    const gameplay = input.gameplayEnabled !== false && !this.vitals.dead;
+    const gameplay = input.gameplayEnabled !== false && !this.vitals.dead && !this.sleeping;
     if (!gameplay) this.clearHeldInputs();
     // Keep every active game tick, including slow rendering frames: dropping
     // elapsed time would silently discard fluid/furnace work. Menus release
@@ -405,14 +521,24 @@ export class MovementController {
         continue;
       }
       this.reactions.tick();
+      if (this.vitals.protectionTicks > 0) this.vitals.protectionTicks--;
       this.previous = snapshot(this.player);
       const wasFlying = this.player.flying;
       const before = { x: this.player.x, y: this.player.y, z: this.player.z, jumpCount: this.player.jumpCount, sprintImpulseCount: this.player.sprintImpulseCount };
       // Overrides let deterministic measurements exercise this exact controller.
       const controls = gameplay ? { ...this.readInput(), mining: this.miningHeld, swing: this.swingQueued, ...input } : { yaw: input.yaw, pitch: input.pitch };
-      stepPlayer(this.player, { ...controls,
+      if (this.player.riding && controls.crouch) this.world.boats.dismount(this);
+      const riding = Boolean(this.player.riding);
+      if (riding) {
+        this.boatControls = gameplay && input.forward === undefined ? { ...controls,
+          forwardHeld:this.heldKeys.has('KeyW'), backHeld:this.heldKeys.has('KeyS') } : controls;
+        const aimYaw = this.limitBoatAim(controls.yaw ?? this.player.animation.aimYaw);
+        tickPlayerAnimation(this.player.animation, { aimYaw, aimPitch:controls.pitch, swing:controls.swing, mining:controls.mining });
+        this.player.fovMultiplier += (1 - this.player.fovMultiplier) * .5;
+      } else if (!this.sleeping) stepPlayer(this.player, { ...controls,
         walkSpeedScale: this.effective.speed / DEFAULT_WALK_SPEED,
-        canSprint: this.gameMode === 'creative' || this.vitals.hunger > 6,
+        useSlowdown: this.eating.active || this.bow.active ? .2 : 1,
+        canSprint: !(this.eating.active || this.bow.active) && (this.gameMode === 'creative' || this.vitals.hunger > 6),
         canFly: this.gameMode === 'creative', toggleFlight: this.flightToggles % 2 === 1,
         jumpVelocity: this.jumpLaunchVelocity * this.size }, this.world);
       this.flightToggles = 0;
@@ -422,16 +548,23 @@ export class MovementController {
       this.accumulator -= MOVEMENT.fixedStep;
       this.totalSteps++;
       this.world?.step?.(MOVEMENT.fixedStep);
-      tickHeldItemAnimation(this.player.animation, this.inventory.mainHand);
+      tickSleep(this);
+      if (this.world?.lava && !this.vitals.dead) {
+        tickHazards(this.world, this.player, playerBounds(this.player), (damage, source) => this.world.hitPlayer(damage, source),
+          { immune: this.gameMode === 'creative' });
+      }
+      tickHeldItemAnimation(this.player.animation, this.inventory.mainHand, this.inventory.offhand);
       this.particles?.step();
       this.particles?.playerEffects(this.player);
-      this.onTick?.(this.player);
       this.vitals.tick({ player: this.player, creative: this.gameMode === 'creative',
-        distance: Math.hypot(this.player.x-before.x,this.player.z-before.z),
-        swimDistance: Math.hypot(this.player.x-before.x,this.player.y-before.y,this.player.z-before.z),
-        jumped: this.player.jumpCount !== before.jumpCount, sprintJump: this.player.sprintImpulseCount !== before.sprintImpulseCount, settings:this.settings });
+        eyeSubmerged: !this.sleeping && this.world?.fluids?.submerged(this.eyePosition()),
+        distance: riding ? 0 : Math.hypot(this.player.x-before.x,this.player.z-before.z),
+        swimDistance: riding ? 0 : Math.hypot(this.player.x-before.x,this.player.y-before.y,this.player.z-before.z),
+        jumped: this.player.jumpCount !== before.jumpCount, sprintJump: this.player.sprintImpulseCount !== before.sprintImpulseCount,
+        settings:this.settings, difficulty:this.world?.difficulty, naturalRegeneration:this.world?.naturalRegeneration });
       if (this.gameMode === 'survival' && this.vitals.hunger <= 6) this.player.sprinting = false;
       if (this.vitals.dead) this.die();
+      else this.onTick?.(this.player);
       this.drops.step(this.player,{pickup:!this.vitals.dead});
     }
     this.accumulator = Math.max(0, this.accumulator);
@@ -444,6 +577,7 @@ export class MovementController {
       result[key] = this.previous[key] + (this.player[key] - this.previous[key]) * alpha;
     }
     result.animation = interpolatePlayerAnimation(this.previous.animation, this.player.animation, alpha);
+    result.animation.seated = Boolean(this.player.riding);
     result.size = this.size;
     result.crouching = this.player.crouching;
     result.flying = this.player.flying;
@@ -451,12 +585,15 @@ export class MovementController {
     return result;
   }
 
-  respawn(position = this.world?.findSpawn(this.size) ?? {x:0,y:0,z:0}, { resetVitals = true } = {}) {
+  leaveBed() { return wakePlayer(this); }
+  respawn(position = (this.world && (safeBedExit(this.world,this.bedSpawn,this.player) ?? this.world.findSpawn(this.size))) ?? {x:0,y:0,z:0}, { resetVitals = true } = {}) {
+    this.world?.boats?.dismount(this, { forced:true, move:false });
     const { aimYaw, aimPitch } = this.player.animation;
-    this.player = { ...createPlayer(), ...position, size: this.size };
+    if (resetVitals) this.projectileLife++;
+    this.player = { ...createPlayer(), ...position, size: this.size, projectileLife:this.projectileLife };
     this.player.eyeOffset = this.eyeHeight;
     this.player.animation = createPlayerAnimation(aimYaw, aimPitch);
-    if (resetVitals) { this.vitals.reset(); this.deathHandled = false; this.deathEquipment = null; }
+    if (resetVitals) { this.vitals.reset(); this.melee.startCharged(); this.deathHandled = false; this.deathEquipment = null; }
     this.reactions.reset();
     this.pause();
     if(resetVitals) {
@@ -469,15 +606,20 @@ export class MovementController {
     if (!['x', 'y', 'z'].every(axis => Number.isFinite(position[axis]))) return false;
     // Deliberately allow air and solid destinations. No collision correction or
     // rounding: the next physics tick resumes normally at these exact feet.
+    const { burnTicks, burnPulse } = this.player;
+    const wasSleeping=Boolean(this.sleeping);
+    this.sleeping = null;
     this.respawn({ x: position.x, y: position.y, z: position.z }, { resetVitals: false });
+    Object.assign(this.player, { burnTicks, burnPulse });
     this.player.grounded = this.world ? this.world.isSupported(this.player) : position.y === 0;
     this.onTeleport?.();
+    if (wasSleeping) this.onSleepChange?.(false);
     return true;
   }
 
   pause({ preserveMomentum = false } = {}) {
     this.breaking?.cancel();
-    this.eating?.cancel();
+    this.eating?.cancel(); this.bow?.cancel();
     if (preserveMomentum) {
       // Inventory releases controls; it does not cancel carried velocity or
       // reset interpolation. Air drag, gravity and collisions keep running.
@@ -508,6 +650,7 @@ export class MovementController {
     if (!this.vitals.dead || this.deathHandled) return false;
     const remainingWorldTime=this.accumulator;
     this.deathHandled = true;
+    this.world?.boats?.dismount(this, { forced:true, move:false });
     this.deathEquipment = {mainHand:this.inventory.mainHand?{...this.inventory.mainHand}:null,
       offhand:this.inventory.offhand?{...this.inventory.offhand}:null,slots:this.inventory.slots.slice(0,41).map(s=>s?{...s}:null)};
     this.reactions.die(); this.pause();
@@ -519,8 +662,11 @@ export class MovementController {
     if(this.vitals.dead)this.accumulator=remainingWorldTime;
     return true;
   }
-  savePlayer() { return { x:this.player.x,y:this.player.y,z:this.player.z,...this.vitals.toJSON(),settings:{...this.settings},inventory:this.inventory.save(),drops:this.drops.save() }; }
+  savePlayer() { return { x:this.player.x,y:this.player.y,z:this.player.z,...this.vitals.toJSON(),settings:{...this.settings},customReach:this.customReach,gameMode:this.gameMode,bedSpawn:this.bedSpawn??null,burnTicks:this.player.burnTicks??0,burnPulse:this.player.burnPulse??20,inventory:this.inventory.save(),drops:this.drops.save() }; }
   loadPlayer(data = {}) {
+    this.setGameMode(data.gameMode);
+    this.customReach = data.customReach === true;
+    this.bedSpawn = ['x','y','z'].every(axis => Number.isSafeInteger(data.bedSpawn?.[axis])) ? data.bedSpawn : null;
     if (['x','y','z'].every(axis=>Number.isFinite(data[axis]))) this.teleport(data);
     if(data.settings) {
       const settings=Object.fromEntries(Object.entries(data.settings).filter(([key,value])=>Object.hasOwn(DEFAULT_SETTINGS,key)&&Number.isFinite(value)&&(key==='size'?value>0:value>=0)));
@@ -529,6 +675,9 @@ export class MovementController {
     }
     if(data.drops)this.drops.load(data.drops);
     if(data.inventory)this.inventory.load(data.inventory);
+    this.melee.startCharged();
+    this.player.burnTicks = Number.isFinite(data.burnTicks) ? Math.max(0,data.burnTicks) : 0;
+    this.player.burnPulse = Number.isFinite(data.burnPulse) ? Math.max(0,data.burnPulse) : 20;
     this.vitals.restore(data.vitals ?? data); this.deathHandled = false;
     this.reactions.reset(); this.deathEquipment=null;
     if (this.vitals.dead) this.die();

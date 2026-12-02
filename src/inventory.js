@@ -1,34 +1,95 @@
 export const ITEMS = new Map();
+export let itemRegistryVersion = 0;
 import { BLOCK_TYPES, onBlockTypeRegistered } from './block-types.js';
 import { blockIcon, textureIcon } from './block-icons.js';
 import { CraftingSession, insertItemStacks } from './crafting.js';
 import { SMELTING, FUELS } from './smelting.js';
 import { registerBucketRecipe } from './recipes.js';
 import { MINERALS, TOOL_DEFINITIONS } from './mining-content.js';
+import { NETHER_INGREDIENTS } from './nether-content.js';
+import { ARMOR_ITEMS } from './armor-data.js';
 import { sameStack } from './stack-data.js';
+import { CROPS } from './crop-data.js';
+import { WOOD_FAMILIES } from './wood-families.js';
+import { DYE_COLORS } from './flower-dye-art.js';
+import { colorName } from './dye-colors.js';
+const cropBySeed = new Map(Object.entries(CROPS).map(([crop, { seed }]) => [seed, crop]));
+export const DEFAULT_ATTACK = Object.freeze({ damage: 1, speed: 4, wear: 0 });
 export function registerItem(definition) {
   if (!definition.id || !Number.isSafeInteger(definition.maxStack) || definition.maxStack < 1) throw new Error('Invalid item definition');
-  ITEMS.set(definition.id, Object.freeze({ ...definition }));
+  const crop = cropBySeed.get(definition.id);
+  const use = definition.block ? 'place' : definition.food ? 'food' : definition.armor ? 'armor'
+    : definition.tool?.type === 'hoe' ? 'hoe' : crop ? 'seed' : definition.useOnMob ? 'mob' : null;
+  ITEMS.set(definition.id, Object.freeze({ attack: DEFAULT_ATTACK, crop, use, ...definition }));
+  itemRegistryVersion++;
   registerBucketRecipe(ITEMS);
 }
 const registerBlockItem = block => registerItem({ id: block.id, name: block.name,
   maxStack: block.maxStack, block: true, color: block.color, tags: block.tags, creativeCategory: block.creativeCategory,
   creativeKind: block.creativeKind, creativeMaterial: block.creativeMaterial, icon: blockIcon(block.id),
+  ...(block.armor ? {armor:block.armor} : {}),
   ...(block.itemTexture ? { model: 'flat', display: block.itemModel, texture: block.itemTexture, spriteDepth: block.itemSpriteDepth } : {}) });
 for (const block of BLOCK_TYPES.values()) if (block.inventoryItem !== false) registerBlockItem(block);
 onBlockTypeRegistered(block => { if (block.inventoryItem !== false) registerBlockItem(block); });
+for (const [wood, name] of WOOD_FAMILIES) {
+  const id = wood + '.boat';
+  registerItem({ id, name:name + ' Boat', maxStack:1, model:'flat', display:'item', texture:id, icon:textureIcon(id),
+    use:'boat', wood, creativeCategory:'functional', creativeKind:'boat', creativeMaterial:wood });
+}
 registerItem({ id: 'stick', name: 'Stick', maxStack: 64, block: false, model: 'flat', display: 'handheld', texture: 'stick', color: '#ab8052', icon: textureIcon('stick') });
+registerItem({ id:'cocoa.beans', name:'Cocoa Beans', maxStack:64, model:'flat', display:'generated', use:'plant.cocoa',
+  texture:'cocoa.beans', icon:textureIcon('cocoa.beans'), creativeCategory:'nature' });
 for (const [id,name,hunger,saturation,color] of [
+  ['potato','Potato',1,.6,'#c09c5b'], ['baked.potato','Baked Potato',5,6,'#af7949'],
+  ['cookie','Cookie',2,.4,'#d5a260'], ['bread','Bread',5,6,'#c78e3a'], ['raw.beef','Raw Beef',3,1.8,'#b75058'], ['steak','Steak',8,12.8,'#885539'],
+  ['raw.mutton','Raw Mutton',2,1.2,'#c8757f'], ['cooked.mutton','Cooked Mutton',6,9.6,'#a8694d'],
+  ['rotten.flesh','Rotten Flesh',4,.8,'#916246'],
   ['raw.porkchop','Raw Porkchop',3,1.8,'#ee8f9c'], ['cooked.porkchop','Cooked Porkchop',8,12.8,'#a96b3e'],
 ]) registerItem({ id,name,maxStack:64,block:false,model:'flat',display:'item',texture:id,
   color,icon:textureIcon(id),creativeCategory:'materials',creativeKind:'food',food:Object.freeze({hunger,saturation}) });
-for (const [id, name, maxStack] of [['bucket', 'Bucket', 16], ['water.bucket', 'Water Bucket', 1]]) registerItem({
+for (const [id, name, maxStack] of [['bucket', 'Bucket', 16], ['water.bucket', 'Water Bucket', 1], ['lava.bucket','Lava Bucket',1], ['milk.bucket','Milk Bucket',1]]) registerItem({
   id, name, maxStack, block: false, model: 'flat', display: 'item', texture: id, creativeCategory: 'functional',
-  creativeKind: 'bucket', creativeMaterial: id === 'bucket' ? 'empty' : 'water', icon: textureIcon(id),
+  creativeKind: 'bucket', creativeMaterial: id === 'bucket' ? 'empty' : id.split('.')[0],
+  ...(id === 'milk.bucket' ? { food: { drink: true } } : { use: 'bucket', useOnMob: id === 'bucket' }), icon: textureIcon(id),
 });
+for (const item of [
+  { id: 'carrot', name: 'Carrot', color: '#ed822b', food: Object.freeze({ hunger: 3, saturation: 3.6 }), creativeKind: 'food', useOnMob: true },
+  { id: 'bone', name: 'Bone', color: '#e7dbc8' },
+  { id: 'bone.meal', name: 'Bone Meal', color: '#e9dccd', use: 'fertilize' },
+]) registerItem({ ...item, maxStack: 64, block: false, model: 'flat', display: 'item', texture: item.id, icon: textureIcon(item.id) });
+for (const [id,name,maxStack,extras] of [
+  ['egg','Egg',16,{use:'throw'}],['snowball','Snowball',16,{use:'throw'}],['ender.pearl','Ender Pearl',16,{use:'throw'}],
+  ['pumpkin.seeds','Pumpkin Seeds',64,{useOnMob:true}],['melon.seeds','Melon Seeds',64,{useOnMob:true}],
+  ['raw.chicken','Raw Chicken',64,{food:{hunger:2,saturation:1.2,hungerChance:.3}}],
+  ['cooked.chicken','Cooked Chicken',64,{food:{hunger:6,saturation:7.2}}],
+  ['spider.eye','Spider Eye',64,{food:{hunger:2,saturation:3.2,poisonTicks:100}}],
+  ['melon.slice','Melon Slice',64,{food:{hunger:2,saturation:1.2}}],
+  ['pumpkin.pie','Pumpkin Pie',64,{food:{hunger:8,saturation:4.8}}],['apple','Apple',64,{food:{hunger:4,saturation:2.4}}],
+  ['paper','Paper',64],['sugar','Sugar',64],['glistering.melon.slice','Glistering Melon Slice',64],
+  ['iron.nugget','Iron Nugget',64],['gold.nugget','Gold Nugget',64],['chain','Chain',64],
+]) registerItem({id,name,maxStack,model:'flat',display:'item',texture:id,icon:textureIcon(id),creativeCategory:'materials',...extras});
+for (const [dyeColor, color] of Object.entries(DYE_COLORS)) {
+  const id = dyeColor + '.dye';
+  registerItem({ id, name: colorName(dyeColor) + ' Dye', color, maxStack: 64, model: 'flat', display: 'item',
+    texture: id, icon: textureIcon(id), creativeCategory: 'materials', creativeKind: 'dye', tags: ['dyes'], dyeColor, useOnMob: true });
+}
+for (const [id, name, maxStack, extra] of [
+  ['flint','Flint',64], ['gunpowder','Gunpowder',64], ['flint.and.steel','Flint and Steel',1,{durability:64, durabilityOffset:0, creativeCategory:'tools',use:'light',useOnMob:true}],
+  ['wheat.seeds','Wheat Seeds',64,{useOnMob:true}], ['wheat','Wheat',64,{useOnMob:true}], ['leather','Leather',64],
+]) registerItem({ id, name, maxStack, model:'flat', display:'item', texture:id, icon:textureIcon(id), creativeCategory:'materials', ...extra });
+for (const [id,name] of [['bow','Bow'],['arrow','Arrow'],['string','String'],['feather','Feather']]) {
+  const bow = id === 'bow';
+  registerItem({id,name,maxStack:bow?1:64,model:'flat',display:'item',texture:id,icon:textureIcon(id),
+    creativeCategory:bow?'tools':'materials', ...(bow ? {durability:384,durabilityOffset:0,use:'bow'} : {})});
+}
 export const HOTBAR = Array.from({ length: 9 }, (_, i) => i);
 for(const [,name,color,,,id] of MINERALS)registerItem({id,name,color,maxStack:64,model:'flat',display:'item',texture:id,icon:textureIcon(id),creativeKind:'mineral',creativeCategory:'materials'});
+for (const ingredient of NETHER_INGREDIENTS) registerItem({
+  ...ingredient, maxStack: 64, block: false, model: 'flat', display: 'item',
+  texture: ingredient.id, icon: textureIcon(ingredient.id), creativeCategory: 'materials',
+});
 for(const definition of TOOL_DEFINITIONS.values())registerItem({...definition,icon:textureIcon(definition.texture)});
+for (const definition of ARMOR_ITEMS) registerItem({ ...definition, icon: textureIcon(definition.id) });
 export const MAIN = Array.from({ length: 27 }, (_, i) => i + 9);
 export const STORAGE = [...HOTBAR, ...MAIN];
 export const ARMOR = ['head', 'chest', 'legs', 'feet'];
@@ -47,6 +108,15 @@ export class PlayerInventory {
     this.listeners = new Set();
     this.crafting = new CraftingSession(this, { items: ITEMS, storage: STORAGE, start: CRAFT_START });
     this.furnace = null;
+    this.rightClickHand = 0;
+    this.rightClickMainId = this.rightClickOffId = null;
+    this.subscribe(() => {
+      const main = this.mainHand?.id ?? null, off = this.offhand?.id ?? null;
+      if (main === this.rightClickMainId && off === this.rightClickOffId) return;
+      this.rightClickMainId = main;
+      this.rightClickOffId = off;
+      this.rightClickHand = ITEMS.get(main)?.use ? 1 : ITEMS.get(off)?.use ? -1 : 0;
+    });
   }
   subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   changed() { this.crafting.refresh(); this.furnace?.changed(); for (const fn of this.listeners) fn(); }
@@ -57,7 +127,7 @@ export class PlayerInventory {
     if (index === FURNACE_OUTPUT) return false;
     if (index === FURNACE_FUEL) return Boolean(this.furnace && item && FUELS.has(id));
     if (index === FURNACE_INPUT) return Boolean(this.furnace && item);
-    return Boolean(item && this.isSlot(index) && (index < 36 || index === OFFHAND || index >= CRAFT_START || item.armor === ARMOR[index - 36]));
+    return Boolean(item && this.isSlot(index) && (index < 36 || index === OFFHAND || index >= CRAFT_START || (item.armor?.gearSlot ?? item.armor) === ARMOR[index - 36]));
   }
   capacity(id, indices = STORAGE, data = {}) {
     const item = ITEMS.get(id);
@@ -84,10 +154,15 @@ export class PlayerInventory {
   select(index) { this.selected = (index + 9) % 9; this.changed(); }
   get mainHand() { return this.slots[this.selected]; }
   get offhand() { return this.slots[OFFHAND]; }
-  consumeSelected() {
-    const stack = this.mainHand;
+  handSlot(hand) { return hand === 1 ? this.selected : hand === -1 ? OFFHAND : null; }
+  holds({ hand, slot, stack, item }) {
+    return this.handSlot(hand) === slot && this.slots[slot] === stack && stack.id === item.id && stack.count > 0;
+  }
+  consumeSelected() { return this.consumeSlot(this.selected); }
+  consumeSlot(index) {
+    const stack = this.slots[index];
     if (!stack) return false;
-    if (--stack.count === 0) this.slots[this.selected] = null;
+    if (--stack.count === 0) this.slots[index] = null;
     this.changed(); return true;
   }
   click(index, button = 0) {
@@ -139,6 +214,13 @@ export class PlayerInventory {
     const stack = this.slots[index];
     if (!stack) return;
     let target = index < 9 ? MAIN : index < 36 ? HOTBAR : STORAGE;
+    if (!this.furnace && index < 36) {
+      const armor = ITEMS.get(stack.id)?.armor;
+      const equipment = 36 + ARMOR.indexOf(armor?.gearSlot);
+      if (armor && !this.slots[equipment] && this.accepts(equipment, stack.id)) {
+        this.slots[equipment] = stack; this.slots[index] = null; this.changed(); return;
+      }
+    }
     if (this.furnace && index < 36) {
       if (SMELTING.has(stack.id)) target = [FURNACE_INPUT]; else if (FUELS.has(stack.id)) target = [FURNACE_FUEL];
     }

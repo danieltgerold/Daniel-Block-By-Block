@@ -1,6 +1,12 @@
+import { ARMOR_ITEMS } from './armor-data.js';
 import { STONE_SHAPES, MINERALS, TOOL_MATERIALS, TOOL_TYPES } from './mining-content.js';
+import { NETHER_BRICK_FAMILIES } from './nether-content.js';
+import { WOOD_FAMILIES } from './wood-families.js';
+import { DYE_COLORS, FLOWER_DYES } from './flower-dye-art.js';
+import { bedIdForColor, mixDyeColors, validDyeColor, woolIdForColor } from './dye-colors.js';
 // Recipe data/matching has no DOM or inventory mutations. A server can use it too.
-export const INGREDIENT_GROUPS = new Map([['planks', { tag: 'wood.planks' }]]);
+export const INGREDIENT_GROUPS = new Map([['planks', { tag: 'wood.planks' }],
+  ...['wool', 'beds', 'carpets', 'dyes'].map(tag => [tag, { tag }])]);
 export const registerIngredientGroup = (id, selector) => INGREDIENT_GROUPS.set(id, selector);
 const ingredient = value => typeof value === 'string' ? { item: value, count: 1 } : { count: 1, ...value };
 export function ingredientMatches(id, value, items) {
@@ -9,7 +15,10 @@ export function ingredientMatches(id, value, items) {
     : Boolean(group?.tag && items.get(id)?.tags?.includes(group.tag));
 }
 export class RecipeRegistry {
-  constructor() { this.recipes = new Map(); this.grids = new Map([[2, []], [3, []]]); this.byCount = new Map(); }
+  constructor() {
+    this.recipes = new Map(); this.grids = new Map([[2, []], [3, []]]); this.byCount = new Map();
+    this.leatherDyeRecipes = new Map();
+  }
   register(definition) {
     if (!definition.id || this.recipes.has(definition.id)) throw new Error('Recipe IDs must be unique');
     let cells, width, height;
@@ -37,8 +46,10 @@ export class RecipeRegistry {
     const recipe = Object.freeze({ mirror: true, category: 'building', ...definition, cells, width, height, grids,
       output: Object.freeze({ ...definition.output }) });
     this.recipes.set(recipe.id, recipe);
+    if (definition.dyeArmor) this.leatherDyeRecipes.set(recipe.output.id, recipe);
     for (const size of grids) {
       this.grids.get(size).push(recipe);
+      if (definition.dyeArmor) continue;
       const key = `${size}:${count}`; if (!this.byCount.has(key)) this.byCount.set(key, []);
       this.byCount.get(key).push(recipe);
     }
@@ -47,6 +58,24 @@ export class RecipeRegistry {
   forGrid(size) { return this.grids.get(size) ?? []; }
   match(grid, size, items) {
     const count = grid.filter(Boolean).length;
+    if (count >= 2 && this.leatherDyeRecipes.size) {
+      const armorIndex = grid.findIndex(stack => this.leatherDyeRecipes.has(stack?.id));
+      if (armorIndex >= 0) {
+        const armor = grid[armorIndex], colors = [], consume = [];
+        for (const [index, stack] of grid.entries()) {
+          if (!stack) continue;
+          if (index !== armorIndex) {
+            const color = DYE_COLORS[items.get(stack.id)?.dyeColor];
+            if (!color) return null;
+            colors.push(color);
+          }
+          consume.push({ index, count: 1 });
+        }
+        if (validDyeColor(armor.color)) colors.push(armor.color);
+        const recipe = this.leatherDyeRecipes.get(armor.id);
+        return { recipe: { ...recipe, output: { ...armor, count: 1, color: mixDyeColors(colors) } }, consume };
+      }
+    }
     for (const recipe of this.byCount.get(`${size}:${count}`) ?? []) {
       const accepts = (stack, input) => input ? stack && stack.count >= input.count && ingredientMatches(stack.id, input, items) : !stack;
       if (recipe.type === 'shaped') {
@@ -106,9 +135,82 @@ RECIPES.register({ id: 'furnace', type: 'shaped', pattern: ['CCC', 'C C', 'CCC']
 for (const wood of ['oak', 'pine']) RECIPES.register({ id: `${wood}.stairs`, type: 'shaped', pattern: ['P  ', 'PP ', 'PPP'], key: { P: `${wood}.planks` },
   output: { id: `${wood}.stairs`, count: 4 }, name: `${wood === 'oak' ? 'Oak' : 'Pine'} Stairs`, category: 'building', grids: [3] });
 const shaped=(id,pattern,key,output,count=1,category='building')=>RECIPES.register({id,type:'shaped',pattern,key,output:{id:output,count},category});
+for (const [wood] of WOOD_FAMILIES) shaped(wood + '.boat', ['P P', 'PPP'], { P:wood + '.planks' }, wood + '.boat', 1, 'tools');
+for (const [wood] of WOOD_FAMILIES) shaped(`${wood}.trapdoor`, ['PPP', 'PPP'], { P: `${wood}.planks` }, `${wood}.trapdoor`, 2);
+for (const [wood] of WOOD_FAMILIES) {
+  for (const part of ['log','wood','stripped.log','stripped.wood']) {
+    if (part === 'log' && RECIPES.recipes.has(`${wood}.planks`)) continue;
+    RECIPES.register({id:`${wood}.planks.from.${part}`,type:'shapeless',ingredients:[`${wood}.${part}`],output:{id:`${wood}.planks`,count:4}});
+  }
+  const P = `${wood}.planks`, S = 'stick';
+  shaped(`${wood}.wood`,['LL','LL'],{L:`${wood}.log`},`${wood}.wood`,3);
+  shaped(`${wood}.stripped.wood`,['LL','LL'],{L:`${wood}.stripped.log`},`${wood}.stripped.wood`,3);
+  for (const [part,pattern,count] of [['slab',['PPP'],6],['stairs',['P  ','PP ','PPP'],4],['door',['PP','PP','PP'],3],
+    ['fence',['PSP','PSP'],3],['fence.gate',['SPS','SPS'],1],
+    ['sign',['PPP','PPP',' S '],3]]) {
+    const id = `${wood}.${part}`;
+    if (!RECIPES.recipes.has(id)) shaped(id,pattern,{P,S},id,count);
+  }
+  shaped(`${wood}.hanging.sign`,['C C','LLL','LLL'],{C:'chain',L:`${wood}.stripped.log`},`${wood}.hanging.sign`,6);
+}
+shaped('tnt',['GSG','SGS','GSG'],{G:'gunpowder',S:'sand'},'tnt');
+shaped('paper',['CCC'],{C:'sugar.cane'},'paper',3,'materials');
+shaped('snow.block',['SS','SS'],{S:'snowball'},'snow.block');
+shaped('snow',['BBB'],{B:'snow.block'},'snow',6);
+shaped('packed.ice',['III','III','III'],{I:'ice'},'packed.ice');
+shaped('blue.ice',['III','III','III'],{I:'packed.ice'},'blue.ice');
+shaped('jack.o.lantern',['P','T'],{P:'carved.pumpkin',T:'torch'},'jack.o.lantern');
+shaped('melon',['MMM','MMM','MMM'],{M:'melon.slice'},'melon');
+shaped('glistering.melon.slice',['NNN','NMN','NNN'],{N:'gold.nugget',M:'melon.slice'},'glistering.melon.slice',1,'materials');
+shaped('chain',['N','I','N'],{N:'iron.nugget',I:'iron.ingot'},'chain',1,'materials');
+for (const material of ['gold','iron']) shaped(`${material}.ingot.from.nuggets`,['NNN','NNN','NNN'],{N:`${material}.nugget`},`${material}.ingot`,1,'materials');
+for (const [id,inputs,count] of [['sugar',['sugar.cane'],1],['pumpkin.seeds',['pumpkin'],4],['melon.seeds',['melon.slice'],1],
+  ['pumpkin.pie',['egg','sugar','pumpkin'],1],['iron.nugget',['iron.ingot'],9],['gold.nugget',['gold.ingot'],9]]) {
+  RECIPES.register({id,type:'shapeless',ingredients:inputs,output:{id,count},category:'materials'});
+}
+for (const item of ARMOR_ITEMS) if (item.ingredient) shaped(item.id, item.pattern, { X: item.ingredient }, item.id, 1, 'tools');
+shaped('bow',[' ST','S T',' ST'],{S:'stick',T:'string'},'bow',1,'tools');
+shaped('arrow',['F','S','E'],{F:'flint',S:'stick',E:'feather'},'arrow',4,'tools');
+shaped('torch',['C','S'],{C:'coal',S:'stick'},'torch',4);
+shaped('ladder',['S S','SSS','S S'],{S:'stick'},'ladder',3,'building');
+const dyeRecipe = (id, ingredients, output, count = 1, category = 'materials') =>
+  RECIPES.register({ id, type: 'shapeless', ingredients, output: { id: output, count }, category });
+for (const flower of FLOWER_DYES) dyeRecipe(flower.dye + '.from.' + flower.id, [flower.id], flower.dye);
+dyeRecipe('brown.dye.from.cocoa',['cocoa.beans'],'brown.dye');
+for (const [one, two, output] of [['blue','green','cyan'], ['green','white','lime'], ['black','white','gray'], ['gray','white','light.gray']]) {
+  dyeRecipe(output + '.dye.mix', [one + '.dye', two + '.dye'], output + '.dye', 2);
+}
+for (const color of Object.keys(DYE_COLORS)) {
+  const wool = woolIdForColor(color), bed = bedIdForColor(color), dye = color + '.dye', carpet = color + '.carpet';
+  shaped('bed.' + wool, ['WWW', 'PPP'], { W: wool, P: { group: 'planks' } }, bed);
+  shaped(carpet, ['WW'], { W: wool }, carpet, 3);
+  shaped(color + '.stained.glass', ['GGG', 'GDG', 'GGG'], { G: 'glass', D: dye }, color + '.stained.glass', 8);
+  for (const [group, output] of [['wool', wool], ['beds', bed], ['carpets', carpet]]) {
+    dyeRecipe(output + '.recolor', [{ group }, dye], output, 1, 'building');
+  }
+}
+for (const armor of ARMOR_ITEMS.filter(item => item.armor.material === 'leather')) {
+  RECIPES.register({ id: armor.id + '.dye', type: 'shapeless', ingredients: [armor.id, { group: 'dyes' }],
+    output: { id: armor.id, count: 1 }, category: 'tools', dyeArmor: true });
+}
+shaped('bread',['WWW'],{W:'wheat'},'bread',1,'materials');
+shaped('cookie',['WCW'],{W:'wheat',C:'cocoa.beans'},'cookie',8,'materials');
+RECIPES.register({ id:'flint.and.steel', type:'shapeless', ingredients:['flint','iron.ingot'],
+  output:{id:'flint.and.steel',count:1}, category:'tools' });
 shaped('stone.bricks',['MM','MM'],{M:'stone'},'stone.bricks',4);
-for(const [base] of STONE_SHAPES)for(const [shape,pattern,count] of [['slab',['MMM'],6],['stairs',['M  ','MM ','MMM'],4],['wall',['MMM','MMM'],6]])
-  shaped(`${base}.${shape}`,pattern,{M:base},`${base}.${shape}`,count);
+RECIPES.register({ id: 'bone.meal', type: 'shapeless', ingredients: ['bone'],
+  output: { id: 'bone.meal', count: 3 }, category: 'materials' });
+const masonryPatterns = [
+  ['slab', ['MMM'], 6], ['stairs', ['M  ', 'MM ', 'MMM'], 4], ['wall', ['MMM', 'MMM'], 6],
+];
+for (const base of [...STONE_SHAPES.map(([id]) => id), ...NETHER_BRICK_FAMILIES.map(({ id }) => id)]) {
+  for (const [shape, pattern, count] of masonryPatterns) shaped(`${base}.${shape}`, pattern, { M: base }, `${base}.${shape}`, count);
+}
+shaped('nether.bricks', ['BB', 'BB'], { B: 'nether.brick' }, 'nether.bricks');
+shaped('nether.bricks.fence', ['MBM', 'MBM'], { M: 'nether.bricks', B: 'nether.brick' }, 'nether.bricks.fence', 6);
+shaped('chiseled.nether.bricks', ['S', 'S'], { S: 'nether.bricks.slab' }, 'chiseled.nether.bricks');
+shaped('red.nether.bricks', ['BW', 'WB'], { B: 'nether.brick', W: 'nether.wart' }, 'red.nether.bricks');
+shaped('glowstone', ['DD', 'DD'], { D: 'glowstone.dust' }, 'glowstone');
 shaped('chiseled.stone.bricks',['M','M'],{M:'stone.bricks.slab'},'chiseled.stone.bricks');
 for(const stone of ['granite','diorite','andesite'])shaped(`polished.${stone}`,['MM','MM'],{M:stone},`polished.${stone}`,4);
 for(const [mineral,,,,hardness,item] of MINERALS)if(hardness){

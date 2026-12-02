@@ -4,63 +4,242 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#e8efe9" />
-    <meta name="description" content="Block By Block — a first-person movement playground. Editable voxel playground." />
-    <title>Block By Block</title>
+    <meta name="description" content="Templecraft, a first-person voxel sandbox." />
+    <link rel="icon" type="image/png" href="/src/menu-art/title/templecraft-icon.png" />
+    <title>Templecraft</title>
   </head>
   <body>
-    <canvas id="world" aria-label="First-person voxel test: editable blocks and open sky"></canvas>
-    <header class="masthead">
-      <a class="wordmark" href="./" aria-label="Block By Block home"><span class="brand-icon" aria-hidden="true">▦</span> BLOCK BY BLOCK</a>
-    </header>
-
-    <main id="intro" class="intro">
-      <section class="intro-card" aria-labelledby="intro-title">
-        <h1 id="intro-title">Block test</h1>
-        <p class="description">E opens inventory. Use /give dirt 64 for blocks.<br />Grass, dirt and bedrock form the flat ground. Type /help for commands.</p>
-        <form id="name-form" class="name-form">
-          <label for="player-name">Player name</label>
-          <div class="name-row">
-            <input id="player-name" name="player-name" type="text" maxlength="16" autocomplete="nickname" spellcheck="false" aria-describedby="name-error" />
-            <button type="submit">Save name</button>
-          </div>
-          <span id="name-error" class="name-error" role="alert"></span>
-        </form>
-        <label class="menu-toggle"><input id="show-coordinates" type="checkbox" checked /> Show Coordinates</label>
-        <label class="menu-toggle"><input id="show-fps" type="checkbox" checked /> Show FPS</label>
-        <label class="menu-toggle">3D resolution <select id="render-scale"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100% (default)</option><option value="1.5">150%</option><option value="2">200% / High DPI</option></select></label>
-        <label class="menu-toggle">Damage tilt <select id="damage-tilt"><option value="0">Off</option><option value="0.5">Reduced</option><option value="1" selected>Normal</option></select></label>
-        <div class="controls">
-          <div><span class="key-group"><kbd>E</kbd><kbd>1–9</kbd></span><span>Inventory / select hotbar</span></div>
-          <div><span class="key-group"><kbd>F</kbd><kbd>Q</kbd></span><span>Swap offhand / drop item</span></div>
-          <div><span class="key-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Walk</span></div>
-          <div><span class="key-group"><kbd class="wide">MOUSE</kbd><kbd>F5</kbd></span><span>Look / switch camera</span></div>
-          <div><span class="key-group"><kbd>W</kbd><kbd>R</kbd></span><span>Sprint (or double-tap W)</span></div>
-          <div><span class="key-group"><kbd class="wide">L SHIFT</kbd></span><span>Crouch / fly down</span></div>
-          <div><span class="key-group"><kbd>F3</kbd><kbd>B</kbd></span><span>Toggle hitboxes</span></div>
-          <div><span class="key-group"><kbd class="wide">SPACE</kbd></span><span>Jump / fly up</span></div>
-          <div><span class="key-group"><kbd>2×</kbd><kbd class="wide">SPACE</kbd></span><span>Toggle flight (Creative)</span></div>
-          <div><span class="key-group"><kbd>LMB</kbd><kbd>RMB</kbd></span><span>Break / place / eat</span></div>
-          <div><span class="key-group"><kbd>T</kbd><kbd>/</kbd></span><span>Chat / commands</span></div>
-          <div><span class="key-group"><kbd>ESC</kbd></span><span>Release mouse</span></div>
+    <canvas id="world" aria-label="Templecraft world" hidden></canvas>
+    <main id="title-menu" class="bbb-esc title-menu" aria-label="Templecraft main menu">
+      <section class="title-home" data-title-view="title">
+        <div class="title-brand">
+          <h1><img src="/src/menu-art/title/templecraft-logo.png" alt="Templecraft" /></h1>
+          <div class="title-splash"><span id="title-splash"></span></div>
         </div>
-        <button id="start" type="button">Click to play</button>
-        <p id="start-note" class="start-note" role="status">Click to capture your mouse · Keyboard & mouse required</p>
+        <div class="title-actions">
+          <button type="button" class="esc-button is-primary" data-title-page="worlds">Singleplayer</button>
+          <button type="button" class="esc-button" data-title-page="multiplayer">Multiplayer</button>
+          <button type="button" class="esc-button" data-title-page="settings">Settings</button>
+        </div>
+      </section>
+      <section class="esc-panel world-slots-panel" data-title-view="worlds" aria-labelledby="world-slots-title" hidden>
+        <h1 id="world-slots-title" tabindex="-1">Singleplayer</h1>
+        <div id="world-slots"></div>
+        <input id="import-world-file" type="file" accept=".json,application/json" hidden />
+        <p id="world-slots-status" class="esc-status" role="status"></p>
+        <button type="button" class="esc-button esc-footer" data-title-page="title">Back</button>
+      </section>
+      <section class="esc-panel" data-title-view="rules" aria-labelledby="saved-rules-title" hidden>
+        <h1 id="saved-rules-title" tabindex="-1">Game Rules</h1>
+        <p id="saved-rules-name" class="world-slot-name"></p>
+        <form id="saved-world-rules">
+          <fieldset class="esc-rules">
+            <legend>World rules</legend>
+            <label class="esc-setting">Random tick speed<input name="randomTickSpeed" type="number" min="0" max="12" step="1" required /></label>
+          </fieldset>
+          <p id="saved-rules-status" class="esc-status" role="status"></p>
+          <div class="esc-grid esc-footer">
+            <button type="submit" class="esc-button is-primary">Save Rules</button>
+            <button type="button" class="esc-button" data-title-page="worlds">Cancel</button>
+          </div>
+        </form>
+      </section>
+      <section class="esc-panel" data-title-view="delete" aria-labelledby="delete-world-title" hidden>
+        <h1 id="delete-world-title" tabindex="-1">Delete World?</h1>
+        <p>Delete <strong id="delete-world-name" class="world-slot-name"></strong> from this device?</p>
+        <p id="delete-world-status" class="esc-status" role="status"></p>
+        <div class="esc-grid esc-footer">
+          <button id="confirm-world-delete" type="button" class="esc-button">Delete World</button>
+          <button type="button" class="esc-button is-primary" data-title-page="worlds">Cancel</button>
+        </div>
+      </section>
+      <section class="esc-panel" data-title-view="create" aria-labelledby="create-world-title" hidden>
+        <h1 id="create-world-title" tabindex="-1">Create New World</h1>
+        <form id="create-world">
+          <label class="esc-field">World name<input name="name" value="New World" maxlength="64" autocomplete="off" /></label>
+          <label class="esc-setting">World type<select name="type"></select></label>
+          <label class="esc-setting" id="world-seed-field" hidden>Seed<input name="seed" type="text" maxlength="128" autocomplete="off" /></label>
+          <label class="esc-setting">Game mode<select name="gameMode"></select></label>
+          <label class="esc-setting">Difficulty<select name="difficulty"></select></label>
+          <label class="esc-setting">Starting time (ticks)<input name="dayTime" type="number" min="0" max="9007199254740991" step="1" required /></label>
+          <fieldset id="creation-rules" class="esc-rules">
+            <legend>World rules</legend>
+            <label class="esc-setting">Random tick speed<input name="randomTickSpeed" type="number" min="0" max="12" step="1" required /></label>
+          </fieldset>
+          <p id="create-world-status" class="esc-status" role="status"></p>
+          <div class="esc-grid esc-footer">
+            <button type="submit" class="esc-button is-primary">Create World</button>
+            <button type="button" class="esc-button" data-title-page="worlds">Cancel</button>
+          </div>
+        </form>
+      </section>
+      <section class="esc-panel" data-title-view="multiplayer" aria-labelledby="multiplayer-title" hidden>
+        <h1 id="multiplayer-title" tabindex="-1">Multiplayer</h1>
+        <p>Multiplayer hasn’t been implemented yet</p>
+        <button type="button" class="esc-button esc-footer" data-title-page="title">Back</button>
       </section>
     </main>
 
+    <p id="world-save-notice" role="status" hidden></p>
+    <section id="intro" class="bbb-esc" aria-labelledby="intro-title" hidden>
+  <section class="esc-panel">
+    <h1 id="intro-title" tabindex="-1">Game Menu</h1>
+    <div data-menu-view="home">
+      <button class="esc-button is-primary" id="start" type="button">Back to Game</button>
+      <div class="esc-grid">
+        <button class="esc-button" type="button" data-menu-page="controls">Controls</button>
+        <button class="esc-button" type="button" data-menu-page="display">Display</button>
+        <button class="esc-button" type="button" data-menu-page="world">World Settings</button>
+        <button class="esc-button" type="button" data-menu-page="audio">Audio</button>
+      </div>
+      <p id="start-note" class="esc-status" role="status"></p>
+      <p id="world-save-error" class="esc-status" role="status"></p>
+      <div class="esc-grid" id="world-save-recovery" hidden>
+        <button class="esc-button" id="retry-world-save" type="button">Retry Save</button>
+        <button class="esc-button" id="export-world-backup" type="button">Export Backup</button>
+      </div>
+      <button class="esc-button esc-footer" id="quit-to-title" type="button">Save &amp; Quit</button>
+    </div>
+    <div data-menu-view="settings" hidden>
+      <div class="esc-grid">
+        <button class="esc-button" type="button" data-menu-page="display">Display</button>
+        <button class="esc-button" type="button" data-menu-page="controls">Controls</button>
+        <button class="esc-button" type="button" data-menu-page="player">Player</button>
+        <button class="esc-button" type="button" data-menu-page="skins">Skins</button>
+        <button class="esc-button" type="button" data-menu-page="audio">Audio</button>
+      </div>
+      <button class="esc-button esc-footer" type="button" data-menu-page="title">Back</button>
+    </div>
+    <div data-menu-view="skins" hidden>
+      <figure class="skin-preview"><canvas id="skin-preview" width="135" height="180" aria-label="Player skin preview"></canvas><figcaption id="skin-preview-name">Test Man (Default)</figcaption></figure>
+      <div class="esc-grid">
+        <button id="select-player-skin" class="esc-button" type="button" aria-expanded="false" aria-controls="player-skin-choices">Select Skin</button>
+        <button class="esc-button is-primary" type="button" data-menu-page="skin-editor">Edit Skin</button>
+      </div>
+      <div id="player-skin-choices" class="skin-choices" role="group" aria-label="Available skins" hidden></div>
+      <p id="skin-selection-status" class="esc-status" role="status" hidden></p>
+      <button class="esc-button esc-footer" type="button" data-menu-page="home">Back</button>
+    </div>
+    <div data-menu-view="skin-editor" hidden>
+      <div class="skin-editor-layout">
+        <div class="skin-editor-view">
+          <canvas id="skin-editor-preview" width="246" height="272" aria-label="Paintable 3D preview of your skin"></canvas>
+          <p class="skin-editor-hint">Drag in Rotate mode. Right-drag while painting to turn the model.</p>
+        </div>
+        <div class="skin-editor-controls">
+          <label class="esc-setting skin-color">Color <input id="skin-color" type="color" value="#ffcc51" /></label>
+          <div class="esc-grid" role="group" aria-label="Skin tools">
+            <button class="esc-button" type="button" data-skin-tool="rotate" aria-pressed="true">Rotate</button>
+            <button class="esc-button" type="button" data-skin-tool="pen" aria-pressed="false">Pen</button>
+            <button class="esc-button" type="button" data-skin-tool="eraser" aria-pressed="false">Eraser</button>
+            <button class="esc-button" type="button" data-skin-tool="bucket" aria-pressed="false">Bucket</button>
+          </div>
+          <fieldset class="skin-visibility">
+            <legend>Visible parts</legend>
+            <label><input type="checkbox" data-skin-part="Head" checked /> Head</label>
+            <label><input type="checkbox" data-skin-part="Chest" checked /> Torso</label>
+            <label><input type="checkbox" data-skin-part="Left Arm" checked /> Left arm</label>
+            <label><input type="checkbox" data-skin-part="Right Arm" checked /> Right arm</label>
+            <label><input type="checkbox" data-skin-part="Left Leg" checked /> Left leg</label>
+            <label><input type="checkbox" data-skin-part="Right Leg" checked /> Right leg</label>
+          </fieldset>
+          <button id="mirror-player-skin" class="esc-button" type="button" aria-controls="skin-mirror-directions" aria-expanded="false">Mirror</button>
+          <div id="skin-mirror-directions" class="esc-grid" hidden>
+            <button class="esc-button" type="button" data-skin-mirror="Left">Left → Right</button>
+            <button class="esc-button" type="button" data-skin-mirror="Right">Right → Left</button>
+          </div>
+        </div>
+      </div>
+      <p id="skin-editor-status" class="esc-status" role="status"></p>
+      <div class="esc-grid esc-footer">
+        <button id="save-player-skin" class="esc-button is-primary" type="button" disabled>Save</button>
+        <button class="esc-button" type="button" data-menu-page="skins">Cancel</button>
+      </div>
+    </div>
+    <div data-menu-view="audio" hidden>
+      <label class="esc-field" for="audio-master"><span class="esc-label">Master volume<output id="audio-master-value" for="audio-master">80%</output></span><input class="esc-range" id="audio-master" type="range" min="0" max="100" value="80" /></label>
+      <label class="esc-field" for="audio-music"><span class="esc-label">Music<output id="audio-music-value" for="audio-music">35%</output></span><input class="esc-range" id="audio-music" type="range" min="0" max="100" value="35" /></label>
+      <label class="esc-field" for="audio-effects"><span class="esc-label">Sound effects<output id="audio-effects-value" for="audio-effects">75%</output></span><input class="esc-range" id="audio-effects" type="range" min="0" max="100" value="75" /></label>
+      <button class="esc-button esc-footer" type="button" data-menu-page="home">Back</button>
+    </div>
+    <div data-menu-view="controls" hidden>
+      <div id="binding-capture" class="esc-capture" hidden><p id="binding-note" role="status"></p>
+        <div class="esc-grid"><button class="esc-button" type="button" id="replace-binding" hidden>Replace</button><button class="esc-button" type="button" id="cancel-binding">Cancel</button></div>
+      </div>
+      <div id="control-bindings" class="esc-bindings"></div>
+      <div class="esc-grid esc-footer"><button class="esc-button" type="button" id="reset-bindings">Reset All</button><button class="esc-button" type="button" data-menu-page="home">Done</button></div>
+    </div>
+    <div data-menu-view="display" hidden>
+      <label class="esc-field" for="render-distance"><span class="esc-label">Render Distance<output id="render-distance-value" for="render-distance">10 chunks</output></span><input class="esc-range" id="render-distance" type="range" min="4" max="24" step="1" value="10" /></label>
+      <label class="esc-field" for="field-of-view"><span class="esc-label">FOV<output id="field-of-view-value" for="field-of-view">75&#176;</output></span><input class="esc-range" id="field-of-view" type="range" min="30" max="110" step="1" value="75" /></label>
+      <label class="esc-setting" for="render-scale">3D resolution <select id="render-scale"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
+      <label class="esc-setting" for="damage-tilt">Damage tilt <select id="damage-tilt"><option value="0">Off</option><option value="0.5">Reduced</option><option value="1" selected>Normal</option></select></label>
+      <label class="esc-setting" for="show-coordinates">Show coordinates <input id="show-coordinates" type="checkbox" checked /></label>
+      <label class="esc-setting" for="show-fps">Show FPS <input id="show-fps" type="checkbox" checked /></label>
+      <label class="esc-setting" for="show-hitboxes">Show hitboxes <input id="show-hitboxes" type="checkbox" /></label>
+      <div class="esc-footer"><button class="esc-button" type="button" data-menu-page="home">Done</button></div>
+    </div>
+    <div data-menu-view="world" hidden>
+      <div class="esc-field">Game mode<div class="esc-grid"><button class="esc-button" type="button" data-game-mode="survival" aria-pressed="true">Survival</button><button class="esc-button" type="button" data-game-mode="creative" aria-pressed="false">Creative</button></div></div>
+      <label class="esc-field" for="world-difficulty"><span class="esc-label">Difficulty<output id="world-difficulty-value" for="world-difficulty">Normal</output></span><input class="esc-range" id="world-difficulty" type="range" min="0" max="3" step="1" value="2" /></label>
+      <div class="esc-setting difficulty-scale" aria-hidden="true"><span>Peaceful</span><span>Easy</span><span>Normal</span><span>Hard</span></div>
+      <div class="esc-rules">
+        <div class="esc-setting"><span>Daylight cycle</span><button class="esc-button" type="button" data-world-rule="doDaylightCycle" aria-label="Daylight cycle" aria-pressed="true">On</button></div>
+        <div class="esc-setting"><span>Mob spawning</span><button class="esc-button" type="button" data-world-rule="doMobSpawning" aria-label="Mob spawning" aria-pressed="true">On</button></div>
+        <div class="esc-setting"><span>Mob griefing</span><button class="esc-button" type="button" data-world-rule="mobGriefing" aria-label="Mob griefing" aria-pressed="true">On</button></div>
+        <div class="esc-setting"><span>Natural regeneration</span><button class="esc-button" type="button" data-world-rule="naturalRegeneration" aria-label="Natural regeneration" aria-pressed="true">On</button></div>
+      </div>
+      <p class="esc-setting" id="active-world-seed" hidden>Seed <output></output></p>
+      <label class="esc-field" for="time-of-day"><span class="esc-label">Time of day<output id="time-of-day-value" for="time-of-day">1000</output></span><input class="esc-range" id="time-of-day" type="range" min="0" max="23999" step="1" value="1000" /></label>
+      <div class="esc-presets"><button class="esc-button" type="button" data-time-preset="0">Sunrise</button><button class="esc-button" type="button" data-time-preset="6000">Noon</button><button class="esc-button" type="button" data-time-preset="12000">Sunset</button><button class="esc-button" type="button" data-time-preset="18000">Midnight</button></div>
+      <label class="esc-field" for="random-tick-speed"><span class="esc-label">Random tick speed<output id="random-tick-speed-value" for="random-tick-speed">3</output></span><input class="esc-range" id="random-tick-speed" type="range" min="0" max="12" step="1" value="3" /></label>
+      <div class="esc-footer"><button class="esc-button" type="button" data-menu-page="home">Done</button></div>
+    </div>
+    <div data-menu-view="player" hidden>
+      <form id="name-form" class="name-form">
+          <label for="player-name">Player name</label>
+          <div class="name-row">
+            <input id="player-name" name="player-name" type="text" maxlength="16" autocomplete="nickname" spellcheck="false" aria-describedby="name-error" />
+            <button class="esc-button" type="submit">Save name</button>
+          </div>
+          <span id="name-error" class="name-error" role="alert"></span>
+        </form>
+      <div class="esc-footer"><button class="esc-button" type="button" data-menu-page="home">Done</button></div>
+    </div>
+  </section>
+</section>
+
+    <div id="sign-editor" class="bbb-esc" hidden>
+      <form class="esc-panel" aria-labelledby="sign-title">
+        <h1 id="sign-title">Edit Sign</h1>
+        <div class="esc-grid sign-lines">
+          <label>Front<textarea id="sign-front" rows="4" maxlength="195" wrap="off"></textarea></label>
+          <label>Back<textarea id="sign-back" rows="4" maxlength="195" wrap="off"></textarea></label>
+        </div>
+        <div class="esc-grid esc-footer"><button class="esc-button" id="cancel-sign" type="button">Cancel</button><button class="esc-button is-primary" type="submit">Done</button></div>
+      </form>
+    </div>
     <div id="world-hud" class="world-hud" hidden>
       <div id="coordinates" title="Feet position: +X east, +Y up, +Z south">X: 0 Y: 0 Z: 0</div>
       <div id="fps">FPS: —</div>
     </div>
+    <div id="hitbox-status" class="hitbox-status" role="status"></div>
     <div id="hotbar" class="hotbar" aria-label="Hotbar" hidden></div>
     <div id="survival-hud" class="survival-hud" hidden>
+      <div id="armor-bar" class="vital-bar armor-bar" role="img" aria-label="Armor: 0 / 20" hidden></div>
       <div id="health-bar" class="vital-bar" role="img" aria-label="Health: 20 / 20"></div>
+      <div id="air-bar" class="vital-bar air-bar" role="img" aria-label="Air: 300 / 300" hidden></div>
       <div id="hunger-bar" class="vital-bar hunger-bar" role="img" aria-label="Hunger: 20 / 20"></div>
       <span id="saturation-value" class="saturation-value" hidden></span>
     </div>
-    <section id="death-screen" class="death-screen" aria-labelledby="death-title" hidden>
-      <h1 id="death-title">You died</h1>
-      <button id="respawn" type="button">Respawn</button>
+    <div id="bed-controls" class="bbb-esc bed-controls" hidden>
+      <button type="button" id="leave-bed" class="esc-button is-primary">Leave Bed</button>
+    </div>
+    <section id="death-screen" class="bbb-esc death-screen" role="dialog" aria-modal="true" aria-labelledby="death-title" hidden>
+      <div class="esc-panel">
+        <h1 id="death-title">You died</h1>
+        <button id="respawn" class="esc-button is-primary" type="button">Respawn</button>
+      </div>
     </section>
     <section id="inventory-screen" class="inventory-screen" aria-label="Player inventory" hidden>
       <div id="inventory-panel" class="inventory-panel">
@@ -99,6 +278,20 @@
       <svg viewBox="0 0 15 15" width="15" height="15" shape-rendering="crispEdges" focusable="false"><path fill="#fff" d="M7 0h1v7h7v1H8v7H7V8H0V7h7z" /></svg>
     </div>
     <button id="resume-note" class="resume-note" type="button" hidden>Click to resume mouse look</button>
+    <section id="companion-panel" class="bbb-esc companion-panel" aria-labelledby="companion-name" hidden>
+      <div class="esc-panel">
+        <h1 id="companion-name" tabindex="-1"></h1>
+        <div id="companion-log" class="companion-log" aria-label="Conversation"></div>
+        <p id="companion-status" class="esc-status" role="status"></p>
+        <form class="companion-entry">
+          <input id="companion-message" maxlength="500" aria-label="Message to companion" autocomplete="off" placeholder="Ask for a tip or a favor" />
+          <button id="companion-send" type="submit" class="esc-button">Send</button>
+        </form>
+        <div class="companion-actions">
+          <button class="esc-button" type="button" data-companion-action="close">Close</button>
+        </div>
+      </div>
+    </section>
     <section id="chat-panel" class="chat-panel" aria-label="Chat" hidden>
       <ol id="chat-log" class="chat-log" role="log" aria-live="polite" aria-relevant="additions"></ol>
       <div id="chat-completions" role="listbox" aria-label="Command suggestions" hidden></div>

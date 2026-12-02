@@ -1,0 +1,729 @@
+seed,hash,x,y,z,id,biome
+Templecraft,1181334070,-17,0,15,bedrock,4
+Templecraft,1181334070,-17,65,15,stone,4
+Templecraft,1181334070,-17,66,15,dirt,4
+Templecraft,1181334070,-17,69,15,grass.block,4
+Templecraft,1181334070,-17,70,15,air,4
+Templecraft,1181334070,-16,0,15,bedrock,4
+Templecraft,1181334070,-16,65,15,stone,4
+Templecraft,1181334070,-16,66,15,dirt,4
+Templecraft,1181334070,-16,69,15,grass.block,4
+Templecraft,1181334070,-16,70,15,air,4
+Templecraft,1181334070,-1,0,-1,bedrock,4
+Templecraft,1181334070,-1,64,-1,stone,4
+Templecraft,1181334070,-1,65,-1,dirt,4
+Templecraft,1181334070,-1,68,-1,grass.block,4
+Templecraft,1181334070,-1,69,-1,air,4
+Templecraft,1181334070,0,0,-1,bedrock,4
+Templecraft,1181334070,0,64,-1,stone,4
+Templecraft,1181334070,0,65,-1,dirt,4
+Templecraft,1181334070,0,68,-1,grass.block,4
+Templecraft,1181334070,0,69,-1,air,4
+Templecraft,1181334070,15,0,16,bedrock,4
+Templecraft,1181334070,15,64,16,stone,4
+Templecraft,1181334070,15,65,16,dirt,4
+Templecraft,1181334070,15,68,16,grass.block,4
+Templecraft,1181334070,15,69,16,air,4
+Templecraft,1181334070,16,0,16,bedrock,4
+Templecraft,1181334070,16,64,16,stone,4
+Templecraft,1181334070,16,65,16,dirt,4
+Templecraft,1181334070,16,68,16,grass.block,4
+Templecraft,1181334070,16,69,16,air,4
+Templecraft,1181334070,1000000,0,-1000000,bedrock,3
+Templecraft,1181334070,1000000,71,-1000000,stone,3
+Templecraft,1181334070,1000000,72,-1000000,dirt,3
+Templecraft,1181334070,1000000,75,-1000000,grass.block,3
+Templecraft,1181334070,1000000,76,-1000000,air,3
+Templecraft,1181334070,-1000000,0,1000000,bedrock,7
+Templecraft,1181334070,-1000000,74,1000000,stone,7
+Templecraft,1181334070,-1000000,75,1000000,dirt,7
+Templecraft,1181334070,-1000000,78,1000000,grass.block,7
+Templecraft,1181334070,-1000000,79,1000000,air,7
+Templecraft,1181334070,-10,1,-14,iron.ore,4
+Templecraft,1181334070,-7,2,-16,redstone.ore,4
+Templecraft,1181334070,-16,5,-2,iron.ore,4
+Templecraft,1181334070,-16,6,-2,iron.ore,4
+Templecraft,1181334070,-16,7,-2,iron.ore,4
+Templecraft,1181334070,-16,7,-1,iron.ore,4
+Templecraft,1181334070,-14,9,-11,diamond.ore,4
+Templecraft,1181334070,-11,9,-5,lapis.ore,4
+Templecraft,1181334070,-16,10,-11,coal.ore,4
+Templecraft,1181334070,-13,11,-3,gold.ore,4
+Templecraft,1181334070,-7,18,-2,emerald.ore,4
+Templecraft,1181334070,15,2,-7,redstone.ore,4
+Templecraft,1181334070,15,2,-6,redstone.ore,4
+Templecraft,1181334070,15,5,-16,iron.ore,4
+Templecraft,1181334070,15,6,-6,iron.ore,4
+Templecraft,1181334070,-16,1,4,iron.ore,4
+Templecraft,1181334070,-16,2,4,iron.ore,4
+Templecraft,1181334070,-16,2,5,iron.ore,4
+Templecraft,1181334070,-16,13,10,coal.ore,4
+Templecraft,1181334070,15,2,14,iron.ore,4
+Templecraft,1181334070,15,2,15,iron.ore,4
+Templecraft,1181334070,15,3,14,iron.ore,4
+Templecraft,1181334070,15,3,15,iron.ore,4
+Templecraft,1181334070,-17,6,-27,redstone.ore,4
+Templecraft,1181334070,-17,7,-27,redstone.ore,4
+Templecraft,1181334070,-32,10,-24,iron.ore,4
+Templecraft,1181334070,-32,11,-25,iron.ore,4
+Templecraft,1181334070,-24,35,-22,air,4
+Templecraft,1181334070,16,5,30,iron.ore,4
+Templecraft,1181334070,16,6,30,iron.ore,4
+Templecraft,1181334070,16,7,30,iron.ore,4
+Templecraft,1181334070,16,7,31,iron.ore,4
+Templecraft,1181334070,1000015,1,-999995,redstone.ore,3
+Templecraft,1181334070,1000015,1,-999994,redstone.ore,3
+Templecraft,1181334070,1000015,1,-999992,diamond.ore,3
+Templecraft,1181334070,1000015,1,-999991,diamond.ore,3
+Templecraft,1181334070,10,68,0,grass.block,4
+Templecraft,1181334070,10,69,0,oak.log,4
+Templecraft,1181334070,10,70,0,oak.log,4
+Templecraft,1181334070,10,71,0,oak.log,4
+Templecraft,1181334070,10,72,0,oak.log,4
+Templecraft,1181334070,10,73,0,oak.log,4
+Templecraft,1181334070,10,74,0,oak.leaves,4
+Templecraft,1181334070,10,75,0,oak.leaves,4
+Templecraft,1181334070,10,76,0,air,4
+Templecraft,1181334070,0,68,10,grass.block,4
+Templecraft,1181334070,0,69,10,oak.log,4
+Templecraft,1181334070,0,70,10,oak.log,4
+Templecraft,1181334070,0,71,10,oak.log,4
+Templecraft,1181334070,0,72,10,oak.log,4
+Templecraft,1181334070,0,73,10,oak.log,4
+Templecraft,1181334070,0,74,10,oak.log,4
+Templecraft,1181334070,0,75,10,oak.log,4
+Templecraft,1181334070,0,76,10,oak.log,4
+Templecraft,1181334070,-10,68,0,grass.block,4
+Templecraft,1181334070,-10,69,0,oak.log,4
+Templecraft,1181334070,-10,70,0,oak.log,4
+Templecraft,1181334070,-10,71,0,oak.log,4
+Templecraft,1181334070,-10,72,0,oak.log,4
+Templecraft,1181334070,-10,73,0,oak.log,4
+Templecraft,1181334070,-10,74,0,oak.log,4
+Templecraft,1181334070,-10,75,0,oak.log,4
+Templecraft,1181334070,-10,76,0,oak.log,4
+Templecraft,1181334070,-343,72,-367,stone,3
+Templecraft,1181334070,-343,73,-367,stone,3
+Templecraft,1181334070,-343,74,-367,stone,3
+Templecraft,1181334070,-343,75,-367,dirt,3
+Templecraft,1181334070,-343,76,-367,dirt,3
+Templecraft,1181334070,-343,77,-367,air,3
+Templecraft,1181334070,-343,78,-367,air,3
+Templecraft,1181334070,-343,79,-367,air,3
+Templecraft,1181334070,-343,80,-367,air,3
+Templecraft,1181334070,-343,81,-367,air,3
+Templecraft,1181334070,-343,61,-379,stone,3
+Templecraft,1181334070,-343,62,-379,stone,3
+Templecraft,1181334070,-343,63,-379,air,3
+Templecraft,1181334070,-343,64,-379,air,3
+Templecraft,1181334070,-343,65,-379,stone,3
+Templecraft,1181334070,-343,66,-379,stone,3
+Templecraft,1181334070,-291,9,-416,air,3
+Templecraft,1181334070,-291,10,-416,stone,3
+Templecraft,1181334070,-291,11,-416,lava,3
+Templecraft,1181334070,-291,12,-416,air,3
+Templecraft,1181334070,-291,13,-416,air,3
+Templecraft,1181334070,-291,14,-416,air,3
+Templecraft,1181334070,-295,9,-416,air,3
+Templecraft,1181334070,-295,10,-416,air,3
+Templecraft,1181334070,-295,11,-416,air,3
+Templecraft,1181334070,-295,12,-416,air,3
+Templecraft,1181334070,-295,13,-416,air,3
+Templecraft,1181334070,-295,14,-416,air,3
+Templecraft,1181334070,-224,40,-420,air,3
+Templecraft,1181334070,-224,41,-420,stone,3
+Templecraft,1181334070,-224,42,-420,water,3
+Templecraft,1181334070,-224,43,-420,air,3
+Templecraft,1181334070,-224,44,-420,air,3
+Templecraft,1181334070,-224,45,-420,air,3
+Templecraft,1181334070,-169,79,-423,stone,10
+Templecraft,1181334070,-169,80,-423,lava,10
+Templecraft,1181334070,-169,81,-423,lava,10
+Templecraft,1181334070,-169,82,-423,lava,10
+Templecraft,1181334070,-169,83,-423,air,10
+Templecraft,1181334070,-169,84,-423,air,10
+Templecraft,1181334070,-169,85,-423,air,10
+Templecraft,1181334070,-1,57,331,stone,19
+Templecraft,1181334070,-1,58,331,stone,19
+Templecraft,1181334070,-1,59,331,sand,19
+Templecraft,1181334070,-1,60,331,sand,19
+Templecraft,1181334070,-1,61,331,water,19
+Templecraft,1181334070,-1,62,331,water,19
+Templecraft,1181334070,-1,63,331,air,19
+Templecraft,1181334070,-1,64,331,air,19
+Templecraft,1181334070,0,57,331,stone,19
+Templecraft,1181334070,0,58,331,stone,19
+Templecraft,1181334070,0,59,331,sand,19
+Templecraft,1181334070,0,60,331,sand,19
+Templecraft,1181334070,0,61,331,water,19
+Templecraft,1181334070,0,62,331,water,19
+Templecraft,1181334070,0,63,331,air,19
+Templecraft,1181334070,0,64,331,air,19
+Templecraft,1181334070,-2261,62,-3297,sand,17
+Templecraft,1181334070,-2261,63,-3297,sugar.cane,17
+Templecraft,1181334070,-2261,64,-3297,sugar.cane,17
+Templecraft,1181334070,-2261,65,-3297,sugar.cane,17
+Templecraft,1181334070,-2261,66,-3297,air,17
+Templecraft,1181334070,-2261,67,-3297,air,17
+Templecraft,1181334070,-2262,62,-3297,sand,17
+Templecraft,1181334070,-2262,63,-3297,sugar.cane,17
+Templecraft,1181334070,-2262,64,-3297,sugar.cane,17
+Templecraft,1181334070,-2262,65,-3297,sugar.cane,17
+Templecraft,1181334070,-2262,66,-3297,air,17
+Templecraft,1181334070,-2262,67,-3297,air,17
+Templecraft,1181334070,-2266,62,-3296,sand,17
+Templecraft,1181334070,-2266,63,-3296,sugar.cane,17
+Templecraft,1181334070,-2266,64,-3296,sugar.cane,17
+Templecraft,1181334070,-2266,65,-3296,air,17
+Templecraft,1181334070,-2266,66,-3296,air,17
+Templecraft,1181334070,-2266,67,-3296,air,17
+Templecraft,1181334070,-2373,62,-3074,water,19
+Templecraft,1181334070,-2373,63,-3074,air,19
+Templecraft,1181334070,-2373,64,-3074,air,19
+Templecraft,1181334070,-2373,65,-3074,air,19
+Templecraft,1181334070,-2373,66,-3074,air,19
+Templecraft,1181334070,-2373,67,-3074,air,19
+Templecraft,1181334070,-3200,55,-3200,stone,17
+Templecraft,1181334070,-3200,57,-3200,gravel,17
+Templecraft,1181334070,-3200,58,-3200,water,17
+Templecraft,1181334070,-3200,61,-3200,water,17
+Templecraft,1181334070,-3200,62,-3200,water,17
+Templecraft,1181334070,-3200,63,-3200,air,17
+Templecraft,1181334070,-2936,33,-3200,stone,18
+Templecraft,1181334070,-2936,35,-3200,sand,18
+Templecraft,1181334070,-2936,36,-3200,water,18
+Templecraft,1181334070,-2936,61,-3200,water,18
+Templecraft,1181334070,-2936,62,-3200,ice,18
+Templecraft,1181334070,-2936,63,-3200,air,18
+Templecraft,1181334070,-2937,62,-3200,ice,18
+Templecraft,1181334070,-2384,61,-3200,stone,16
+Templecraft,1181334070,-2384,63,-3200,sand,16
+Templecraft,1181334070,-2384,64,-3200,air,16
+Templecraft,1181334070,-2384,62,-3200,sand,16
+Templecraft,1181334070,-2240,67,-3200,dirt,14
+Templecraft,1181334070,-2240,69,-3200,grass.block,14
+Templecraft,1181334070,-2240,70,-3200,snow,14
+Templecraft,1181334070,-2240,61,-3200,stone,14
+Templecraft,1181334070,-2240,62,-3200,stone,14
+Templecraft,1181334070,-2240,63,-3200,stone,14
+Templecraft,1181334070,-2225,72,-3200,pine.leaves,14
+Templecraft,1181334070,-2225,70,-3200,snow,14
+Templecraft,1181334070,-2240,73,-3185,pine.leaves,14
+Templecraft,1181334070,-2240,70,-3185,snow,14
+Templecraft,1181334070,-2240,76,-3185,snow,14
+Templecraft,1181334070,-2240,70,-3195,snow,14
+Templecraft,1181334070,-2240,70,-3190,snow,14
+Templecraft,1181334070,-2220,70,-3199,pine.log,14
+Templecraft,1181334070,-2224,70,-3200,snow,14
+Templecraft,1181334070,-2224,73,-3200,snow,14
+Templecraft,1181334070,-2224,70,-3195,snow,14
+Templecraft,1181334070,-2224,73,-3195,snow,14
+Templecraft,1181334070,-2224,73,-3185,pine.leaves,14
+Templecraft,1181334070,-2224,70,-3185,snow,14
+Templecraft,1181334070,-2224,70,-3190,snow,14
+Templecraft,1181334070,-2240,70,-3180,snow,14
+Templecraft,1181334070,-2240,70,-3175,snow,14
+Templecraft,1181334070,-2120,59,-3200,stone,20
+Templecraft,1181334070,-2120,61,-3200,sand,20
+Templecraft,1181334070,-2120,62,-3200,water,20
+Templecraft,1181334070,-2120,63,-3200,air,20
+Templecraft,1181334070,-1784,65,-3200,dirt,5
+Templecraft,1181334070,-1784,67,-3200,grass.block,5
+Templecraft,1181334070,-1784,68,-3200,air,5
+Templecraft,1181334070,-1784,61,-3200,stone,5
+Templecraft,1181334070,-1784,62,-3200,stone,5
+Templecraft,1181334070,-1784,63,-3200,stone,5
+Templecraft,1181334070,-1792,70,-3200,pine.leaves,5
+Templecraft,1181334070,-1792,70,-3195,pine.leaves,5
+Templecraft,1181334070,-1778,67,-3190,short.grass,5
+Templecraft,1181334070,-1774,68,-3194,blue.star,5
+Templecraft,1181334070,-1776,73,-3185,pine.leaves,5
+Templecraft,1181334070,-1776,70,-3185,pine.leaves,5
+Templecraft,1181334070,-1776,70,-3190,pine.leaves,5
+Templecraft,1181334070,-1776,73,-3190,pine.leaves,5
+Templecraft,1181334070,-1792,70,-3170,pine.leaves,5
+Templecraft,1181334070,-1792,67,-3170,pine.leaves,5
+Templecraft,1181334070,-1781,67,-3179,violet.spire,5
+Templecraft,1181334070,-1760,66,-3200,dirt,6
+Templecraft,1181334070,-1760,68,-3200,podzol,6
+Templecraft,1181334070,-1760,69,-3200,air,6
+Templecraft,1181334070,-1760,61,-3200,stone,6
+Templecraft,1181334070,-1760,62,-3200,stone,6
+Templecraft,1181334070,-1760,63,-3200,stone,6
+Templecraft,1181334070,-1744,79,-3200,pine.leaves,6
+Templecraft,1181334070,-1744,82,-3200,pine.leaves,6
+Templecraft,1181334070,-1744,73,-3195,pine.leaves,6
+Templecraft,1181334070,-1744,70,-3190,pine.log,6
+Templecraft,1181334070,-1744,73,-3190,pine.log,6
+Templecraft,1181334070,-1744,76,-3190,pine.log,6
+Templecraft,1181334070,-1744,79,-3190,pine.log,6
+Templecraft,1181334070,-1744,82,-3190,pine.log,6
+Templecraft,1181334070,-1744,85,-3190,pine.leaves,6
+Templecraft,1181334070,-1712,63,-3200,dirt,4
+Templecraft,1181334070,-1712,65,-3200,grass.block,4
+Templecraft,1181334070,-1712,66,-3200,air,4
+Templecraft,1181334070,-1712,61,-3200,stone,4
+Templecraft,1181334070,-1712,62,-3200,dirt,4
+Templecraft,1181334070,-1706,66,-3200,dark.oak.log,4
+Templecraft,1181334070,-1706,71,-3200,dark.oak.leaves,4
+Templecraft,1181334070,-1712,73,-3195,dark.oak.leaves,4
+Templecraft,1181334070,-1712,76,-3195,dark.oak.leaves,4
+Templecraft,1181334070,-1712,73,-3190,dark.oak.leaves,4
+Templecraft,1181334070,-1712,76,-3190,dark.oak.leaves,4
+Templecraft,1181334070,-1712,67,-3185,ink.thistle,4
+Templecraft,1181334070,-1696,73,-3200,dark.oak.leaves,4
+Templecraft,1181334070,-1696,76,-3195,dark.oak.leaves,4
+Templecraft,1181334070,-1696,76,-3190,dark.oak.leaves,4
+Templecraft,1181334070,-1696,73,-3190,dark.oak.log,4
+Templecraft,1181334070,-1712,73,-3175,pine.leaves,6
+Templecraft,1181334070,-1712,70,-3175,pine.leaves,6
+Templecraft,1181334070,-1712,70,-3170,pine.leaves,6
+Templecraft,1181334070,-1710,69,-3169,moss.bloom,6
+Templecraft,1181334070,-1616,70,-3200,dirt,2
+Templecraft,1181334070,-1616,72,-3200,grass.block,2
+Templecraft,1181334070,-1616,73,-3200,air,2
+Templecraft,1181334070,-1616,61,-3200,stone,2
+Templecraft,1181334070,-1616,62,-3200,stone,2
+Templecraft,1181334070,-1616,63,-3200,stone,2
+Templecraft,1181334070,-1616,82,-3200,dark.oak.leaves,2
+Templecraft,1181334070,-1604,73,-3199,birch.log,2
+Templecraft,1181334070,-1604,79,-3199,birch.leaves,2
+Templecraft,1181334070,-1616,79,-3190,dark.oak.leaves,4
+Templecraft,1181334070,-1616,82,-3190,dark.oak.leaves,4
+Templecraft,1181334070,-1616,79,-3185,dark.oak.leaves,4
+Templecraft,1181334070,-1616,82,-3185,dark.oak.leaves,4
+Templecraft,1181334070,-1610,73,-3196,tall.grass,2
+Templecraft,1181334070,-1609,74,-3185,cloud.daisy,2
+Templecraft,1181334070,-1600,79,-3200,birch.leaves,2
+Templecraft,1181334070,-1600,76,-3185,birch.leaves,2
+Templecraft,1181334070,-1616,79,-3180,birch.leaves,4
+Templecraft,1181334070,-1496,59,-3200,stone,19
+Templecraft,1181334070,-1496,61,-3200,sand,19
+Templecraft,1181334070,-1496,62,-3200,water,19
+Templecraft,1181334070,-1496,63,-3200,air,19
+Templecraft,1181334070,-1504,64,-3200,birch.log,2
+Templecraft,1181334070,-1504,67,-3200,birch.log,2
+Templecraft,1181334070,-1504,76,-3195,birch.leaves,2
+Templecraft,1181334070,-1504,76,-3185,birch.leaves,2
+Templecraft,1181334070,-1488,73,-3190,birch.leaves,2
+Templecraft,1181334070,-1488,79,-3185,birch.leaves,2
+Templecraft,1181334070,-1504,76,-3180,birch.leaves,2
+Templecraft,1181334070,-1400,70,-3200,dirt,7
+Templecraft,1181334070,-1400,72,-3200,grass.block,7
+Templecraft,1181334070,-1400,73,-3200,air,7
+Templecraft,1181334070,-1400,61,-3200,stone,7
+Templecraft,1181334070,-1400,62,-3200,stone,7
+Templecraft,1181334070,-1400,63,-3200,stone,7
+Templecraft,1181334070,-1401,73,-3194,acacia.log,7
+Templecraft,1181334070,-1401,80,-3194,acacia.leaves,7
+Templecraft,1181334070,-1408,76,-3190,acacia.leaves,7
+Templecraft,1181334070,-1304,72,-3200,stone,8
+Templecraft,1181334070,-1304,74,-3200,sand,8
+Templecraft,1181334070,-1304,75,-3200,air,8
+Templecraft,1181334070,-1304,61,-3200,stone,8
+Templecraft,1181334070,-1304,62,-3200,stone,8
+Templecraft,1181334070,-1304,63,-3200,stone,8
+Templecraft,1181334070,-1304,74,-3181,cactus,8
+Templecraft,1181334070,-824,69,-3200,dirt,0
+Templecraft,1181334070,-824,71,-3200,grass.block,0
+Templecraft,1181334070,-824,72,-3200,air,0
+Templecraft,1181334070,-824,61,-3200,stone,0
+Templecraft,1181334070,-824,62,-3200,stone,0
+Templecraft,1181334070,-824,63,-3200,stone,0
+Templecraft,1181334070,-830,73,-3192,honey.cup,0
+Templecraft,1181334070,-805,80,-3200,oak.log,0
+Templecraft,1181334070,-805,81,-3200,oak.leaves,0
+Templecraft,1181334070,-812,73,-3197,ember.poppy,0
+Templecraft,1181334070,-832,85,-3180,oak.leaves,0
+Templecraft,1181334070,-608,71,-3200,dirt,3
+Templecraft,1181334070,-608,73,-3200,grass.block,3
+Templecraft,1181334070,-608,74,-3200,air,3
+Templecraft,1181334070,-608,61,-3200,stone,3
+Templecraft,1181334070,-608,62,-3200,stone,3
+Templecraft,1181334070,-608,63,-3200,stone,3
+Templecraft,1181334070,-592,79,-3200,birch.leaves,3
+Templecraft,1181334070,-592,85,-3200,oak.leaves,3
+Templecraft,1181334070,-592,85,-3195,oak.leaves,3
+Templecraft,1181334070,-592,82,-3195,oak.leaves,3
+Templecraft,1181334070,-512,80,-3200,dirt,10
+Templecraft,1181334070,-512,82,-3200,grass.block,10
+Templecraft,1181334070,-512,83,-3200,air,10
+Templecraft,1181334070,-512,61,-3200,stone,10
+Templecraft,1181334070,-512,62,-3200,stone,10
+Templecraft,1181334070,-512,63,-3200,stone,10
+Templecraft,1181334070,-512,85,-3170,birch.leaves,10
+Templecraft,1181334070,-152,68,-3200,dirt,12
+Templecraft,1181334070,-152,70,-3200,snow.block,12
+Templecraft,1181334070,-152,71,-3200,snow,12
+Templecraft,1181334070,-152,61,-3200,stone,12
+Templecraft,1181334070,-152,62,-3200,stone,12
+Templecraft,1181334070,-152,63,-3200,stone,12
+Templecraft,1181334070,-160,70,-3185,snow,14
+Templecraft,1181334070,-144,76,-3200,pine.leaves,12
+Templecraft,1181334070,-144,70,-3185,snow,14
+Templecraft,1181334070,-144,73,-3185,snow,14
+Templecraft,1181334070,-144,70,-3190,snow,14
+Templecraft,1181334070,-160,67,-3170,snow,14
+Templecraft,1181334070,424,71,-3200,dirt,13
+Templecraft,1181334070,424,73,-3200,grass.block,13
+Templecraft,1181334070,424,74,-3200,snow,13
+Templecraft,1181334070,424,61,-3200,stone,13
+Templecraft,1181334070,424,62,-3200,stone,13
+Templecraft,1181334070,424,63,-3200,stone,13
+Templecraft,1181334070,416,73,-3195,snow,12
+Templecraft,1181334070,416,73,-3190,snow,12
+Templecraft,1181334070,416,73,-3185,snow,12
+Templecraft,1181334070,432,73,-3185,snow,13
+Templecraft,1181334070,928,75,-3200,dirt,15
+Templecraft,1181334070,928,77,-3200,snow.block,15
+Templecraft,1181334070,928,78,-3200,snow,15
+Templecraft,1181334070,928,61,-3200,stone,15
+Templecraft,1181334070,928,62,-3200,stone,15
+Templecraft,1181334070,928,63,-3200,stone,15
+Templecraft,1181334070,928,78,-3198,packed.ice,15
+Templecraft,1181334070,928,79,-3190,packed.ice,15
+Templecraft,1181334070,928,82,-3190,packed.ice,15
+Templecraft,1181334070,928,79,-3185,snow,15
+Templecraft,1181334070,928,79,-3180,snow,12
+Templecraft,1181334070,928,79,-3175,snow,12
+Templecraft,1181334070,928,79,-3170,snow,12
+Templecraft,1181334070,712,72,-2936,dirt,1
+Templecraft,1181334070,712,74,-2936,grass.block,1
+Templecraft,1181334070,712,75,-2936,air,1
+Templecraft,1181334070,712,61,-2936,stone,1
+Templecraft,1181334070,712,62,-2936,stone,1
+Templecraft,1181334070,712,63,-2936,stone,1
+Templecraft,1181334070,720,82,-2930,oak.leaves,1
+Templecraft,1181334070,704,82,-2925,oak.leaves,1
+Templecraft,1181334070,705,76,-2927,rose.clover,1
+Templecraft,1181334070,704,85,-2920,oak.leaves,1
+Templecraft,1181334070,704,82,-2915,oak.leaves,1
+Templecraft,1181334070,704,79,-2915,oak.leaves,1
+Templecraft,1181334070,-1952,107,-2912,dirt,11
+Templecraft,1181334070,-1952,109,-2912,snow.block,11
+Templecraft,1181334070,-1952,110,-2912,air,11
+Templecraft,1181334070,-1952,61,-2912,stone,11
+Templecraft,1181334070,-1952,62,-2912,stone,11
+Templecraft,1181334070,-1952,63,-2912,stone,11
+Templecraft,1181334070,2632,66,-2264,dirt,9
+Templecraft,1181334070,2632,68,-2264,grass.block,9
+Templecraft,1181334070,2632,69,-2264,air,9
+Templecraft,1181334070,2632,61,-2264,stone,9
+Templecraft,1181334070,2632,62,-2264,stone,9
+Templecraft,1181334070,2632,63,-2264,stone,9
+Templecraft,1181334070,2637,69,-2270,jungle.log,9
+Templecraft,1181334070,2639,78,-2270,jungle.leaves,9
+Templecraft,1181334070,2634,78,-2266,vine,9
+Templecraft,1181334070,2630,70,-2257,cocoa.pod,9
+Templecraft,1181334070,2640,79,-2270,jungle.leaves,9
+Templecraft,1181334070,2640,79,-2265,jungle.leaves,9
+Templecraft,1181334070,2624,76,-2250,jungle.leaves,16
+Temple 17,1377841464,-17,0,15,bedrock,10
+Temple 17,1377841464,-17,80,15,stone,10
+Temple 17,1377841464,-17,81,15,dirt,10
+Temple 17,1377841464,-17,84,15,grass.block,10
+Temple 17,1377841464,-17,85,15,air,10
+Temple 17,1377841464,-16,0,15,bedrock,10
+Temple 17,1377841464,-16,80,15,stone,10
+Temple 17,1377841464,-16,81,15,dirt,10
+Temple 17,1377841464,-16,84,15,grass.block,10
+Temple 17,1377841464,-16,85,15,air,10
+Temple 17,1377841464,-1,0,-1,bedrock,10
+Temple 17,1377841464,-1,80,-1,stone,10
+Temple 17,1377841464,-1,81,-1,dirt,10
+Temple 17,1377841464,-1,84,-1,grass.block,10
+Temple 17,1377841464,-1,85,-1,air,10
+Temple 17,1377841464,0,0,-1,bedrock,10
+Temple 17,1377841464,0,80,-1,stone,10
+Temple 17,1377841464,0,81,-1,dirt,10
+Temple 17,1377841464,0,84,-1,grass.block,10
+Temple 17,1377841464,0,85,-1,air,10
+Temple 17,1377841464,15,0,16,bedrock,10
+Temple 17,1377841464,15,79,16,stone,10
+Temple 17,1377841464,15,80,16,dirt,10
+Temple 17,1377841464,15,83,16,grass.block,10
+Temple 17,1377841464,15,84,16,air,10
+Temple 17,1377841464,16,0,16,bedrock,10
+Temple 17,1377841464,16,79,16,stone,10
+Temple 17,1377841464,16,80,16,dirt,10
+Temple 17,1377841464,16,83,16,grass.block,10
+Temple 17,1377841464,16,84,16,air,10
+Temple 17,1377841464,1000000,0,-1000000,bedrock,0
+Temple 17,1377841464,1000000,61,-1000000,stone,0
+Temple 17,1377841464,1000000,62,-1000000,dirt,0
+Temple 17,1377841464,1000000,65,-1000000,grass.block,0
+Temple 17,1377841464,1000000,66,-1000000,air,0
+Temple 17,1377841464,-1000000,0,1000000,bedrock,0
+Temple 17,1377841464,-1000000,63,1000000,stone,0
+Temple 17,1377841464,-1000000,64,1000000,dirt,0
+Temple 17,1377841464,-1000000,67,1000000,grass.block,0
+Temple 17,1377841464,-1000000,68,1000000,air,0
+Temple 17,1377841464,-3,1,-16,diamond.ore,10
+Temple 17,1377841464,-14,3,-12,redstone.ore,10
+Temple 17,1377841464,-4,5,-8,iron.ore,10
+Temple 17,1377841464,-1,7,-8,iron.ore,10
+Temple 17,1377841464,-1,9,-16,redstone.ore,10
+Temple 17,1377841464,-16,9,-15,diamond.ore,10
+Temple 17,1377841464,-10,9,-14,coal.ore,10
+Temple 17,1377841464,-1,9,-13,iron.ore,10
+Temple 17,1377841464,-1,11,-10,gold.ore,10
+Temple 17,1377841464,-3,18,-12,lapis.ore,10
+Temple 17,1377841464,15,1,-9,gold.ore,10
+Temple 17,1377841464,15,1,-8,gold.ore,10
+Temple 17,1377841464,15,1,-6,redstone.ore,10
+Temple 17,1377841464,15,1,-4,redstone.ore,10
+Temple 17,1377841464,-16,1,4,coal.ore,10
+Temple 17,1377841464,-16,3,3,redstone.ore,10
+Temple 17,1377841464,-16,3,7,diamond.ore,10
+Temple 17,1377841464,-16,4,7,diamond.ore,10
+Temple 17,1377841464,-14,6,6,emerald.ore,10
+Temple 17,1377841464,15,4,2,diamond.ore,10
+Temple 17,1377841464,15,4,3,diamond.ore,10
+Temple 17,1377841464,15,4,4,diamond.ore,10
+Temple 17,1377841464,15,5,2,diamond.ore,10
+Temple 17,1377841464,-32,3,-31,redstone.ore,10
+Temple 17,1377841464,-32,3,-30,redstone.ore,10
+Temple 17,1377841464,-17,3,-29,redstone.ore,10
+Temple 17,1377841464,-32,3,-23,coal.ore,10
+Temple 17,1377841464,31,7,24,iron.ore,10
+Temple 17,1377841464,31,11,22,gold.ore,10
+Temple 17,1377841464,31,11,23,gold.ore,10
+Temple 17,1377841464,31,12,23,gold.ore,10
+Temple 17,1377841464,21,43,24,air,10
+Temple 17,1377841464,1000015,2,-999997,gold.ore,0
+Temple 17,1377841464,1000000,2,-999990,iron.ore,0
+Temple 17,1377841464,1000000,2,-999989,iron.ore,0
+Temple 17,1377841464,1000000,3,-999990,iron.ore,0
+Temple 17,1377841464,10,84,0,grass.block,10
+Temple 17,1377841464,10,85,0,oak.log,10
+Temple 17,1377841464,10,86,0,oak.log,10
+Temple 17,1377841464,10,87,0,oak.log,10
+Temple 17,1377841464,10,88,0,oak.log,10
+Temple 17,1377841464,10,89,0,oak.log,10
+Temple 17,1377841464,10,90,0,oak.leaves,10
+Temple 17,1377841464,10,91,0,oak.leaves,10
+Temple 17,1377841464,10,92,0,oak.leaves,10
+Temple 17,1377841464,0,83,10,stone,10
+Temple 17,1377841464,0,84,10,air,10
+Temple 17,1377841464,0,85,10,air,10
+Temple 17,1377841464,0,86,10,air,10
+Temple 17,1377841464,0,87,10,air,10
+Temple 17,1377841464,0,88,10,air,10
+Temple 17,1377841464,0,89,10,air,10
+Temple 17,1377841464,0,90,10,air,10
+Temple 17,1377841464,0,91,10,air,10
+Temple 17,1377841464,-10,84,0,grass.block,10
+Temple 17,1377841464,-10,85,0,oak.log,10
+Temple 17,1377841464,-10,86,0,oak.log,10
+Temple 17,1377841464,-10,87,0,oak.log,10
+Temple 17,1377841464,-10,88,0,oak.log,10
+Temple 17,1377841464,-10,89,0,oak.log,10
+Temple 17,1377841464,-10,90,0,oak.log,10
+Temple 17,1377841464,-10,91,0,oak.log,10
+Temple 17,1377841464,-10,92,0,oak.log,10
+-0042,178381090,-17,0,15,bedrock,17
+-0042,178381090,-17,29,15,stone,17
+-0042,178381090,-17,30,15,stone,17
+-0042,178381090,-17,33,15,gravel,17
+-0042,178381090,-17,34,15,water,17
+-0042,178381090,-16,0,15,bedrock,17
+-0042,178381090,-16,29,15,stone,17
+-0042,178381090,-16,30,15,stone,17
+-0042,178381090,-16,33,15,gravel,17
+-0042,178381090,-16,34,15,water,17
+-0042,178381090,-1,0,-1,bedrock,17
+-0042,178381090,-1,30,-1,stone,17
+-0042,178381090,-1,31,-1,stone,17
+-0042,178381090,-1,34,-1,gravel,17
+-0042,178381090,-1,35,-1,water,17
+-0042,178381090,0,0,-1,bedrock,17
+-0042,178381090,0,30,-1,stone,17
+-0042,178381090,0,31,-1,stone,17
+-0042,178381090,0,34,-1,gravel,17
+-0042,178381090,0,35,-1,water,17
+-0042,178381090,15,0,16,bedrock,17
+-0042,178381090,15,29,16,stone,17
+-0042,178381090,15,30,16,stone,17
+-0042,178381090,15,33,16,sand,17
+-0042,178381090,15,34,16,water,17
+-0042,178381090,16,0,16,bedrock,17
+-0042,178381090,16,29,16,stone,17
+-0042,178381090,16,30,16,stone,17
+-0042,178381090,16,33,16,sand,17
+-0042,178381090,16,34,16,water,17
+-0042,178381090,1000000,0,-1000000,bedrock,17
+-0042,178381090,1000000,58,-1000000,stone,17
+-0042,178381090,1000000,59,-1000000,stone,17
+-0042,178381090,1000000,62,-1000000,gravel,17
+-0042,178381090,1000000,63,-1000000,air,17
+-0042,178381090,-1000000,0,1000000,bedrock,17
+-0042,178381090,-1000000,55,1000000,stone,17
+-0042,178381090,-1000000,56,1000000,stone,17
+-0042,178381090,-1000000,59,1000000,gravel,17
+-0042,178381090,-1000000,60,1000000,water,17
+-0042,178381090,-8,1,-10,redstone.ore,17
+-0042,178381090,-2,1,-9,iron.ore,17
+-0042,178381090,-1,1,-8,iron.ore,17
+-0042,178381090,-7,1,-2,coal.ore,17
+-0042,178381090,-1,2,-3,redstone.ore,17
+-0042,178381090,-1,2,-2,redstone.ore,17
+-0042,178381090,-3,6,-16,diamond.ore,17
+-0042,178381090,-6,7,-16,gold.ore,17
+-0042,178381090,-16,9,-10,iron.ore,17
+-0042,178381090,-4,21,-6,lapis.ore,17
+-0042,178381090,15,1,-7,diamond.ore,17
+-0042,178381090,15,1,-6,diamond.ore,17
+-0042,178381090,15,1,-5,diamond.ore,17
+-0042,178381090,0,1,-1,redstone.ore,17
+-0042,178381090,8,17,-12,emerald.ore,17
+-0042,178381090,-1,1,10,iron.ore,17
+-0042,178381090,-1,2,10,iron.ore,17
+-0042,178381090,-16,6,11,coal.ore,17
+-0042,178381090,-16,6,12,coal.ore,17
+-0042,178381090,0,1,0,iron.ore,17
+-0042,178381090,0,1,10,iron.ore,17
+-0042,178381090,0,1,11,iron.ore,17
+-0042,178381090,0,2,9,iron.ore,17
+-0042,178381090,-32,1,-19,iron.ore,17
+-0042,178381090,-32,1,-18,iron.ore,17
+-0042,178381090,-32,1,-17,iron.ore,17
+-0042,178381090,-32,2,-17,iron.ore,17
+-0042,178381090,16,1,24,gold.ore,17
+-0042,178381090,31,1,24,iron.ore,17
+-0042,178381090,31,2,29,redstone.ore,17
+-0042,178381090,31,3,29,coal.ore,17
+-0042,178381090,1000015,2,-1000000,iron.ore,17
+-0042,178381090,1000015,2,-999989,gold.ore,17
+-0042,178381090,1000000,3,-999995,redstone.ore,17
+-0042,178381090,1000000,3,-999994,redstone.ore,17
+-0042,178381090,1000008,31,-999996,air,17
+-0042,178381090,90,69,384,grass.block,1
+-0042,178381090,90,70,384,oak.log,1
+-0042,178381090,90,71,384,oak.log,1
+-0042,178381090,90,72,384,oak.log,1
+-0042,178381090,90,73,384,oak.log,1
+-0042,178381090,90,74,384,oak.log,1
+-0042,178381090,90,75,384,oak.log,1
+-0042,178381090,90,76,384,oak.log,1
+-0042,178381090,90,77,384,oak.log,1
+-0042,178381090,80,68,394,grass.block,1
+-0042,178381090,80,69,394,oak.log,1
+-0042,178381090,80,70,394,oak.log,1
+-0042,178381090,80,71,394,oak.log,1
+-0042,178381090,80,72,394,oak.log,1
+-0042,178381090,80,73,394,oak.log,1
+-0042,178381090,80,74,394,oak.log,1
+-0042,178381090,80,75,394,oak.log,1
+-0042,178381090,80,76,394,oak.log,1
+-0042,178381090,70,67,384,sand,16
+-0042,178381090,70,68,384,air,16
+-0042,178381090,70,69,384,air,16
+-0042,178381090,70,70,384,air,16
+-0042,178381090,70,71,384,air,16
+-0042,178381090,70,72,384,air,16
+-0042,178381090,70,73,384,air,16
+-0042,178381090,70,74,384,air,16
+-0042,178381090,70,75,384,air,16
+Moss 🌱,3365093402,-17,0,15,bedrock,11
+Moss 🌱,3365093402,-17,139,15,stone,11
+Moss 🌱,3365093402,-17,140,15,dirt,11
+Moss 🌱,3365093402,-17,143,15,snow.block,11
+Moss 🌱,3365093402,-17,144,15,air,11
+Moss 🌱,3365093402,-16,0,15,bedrock,11
+Moss 🌱,3365093402,-16,139,15,stone,11
+Moss 🌱,3365093402,-16,140,15,dirt,11
+Moss 🌱,3365093402,-16,143,15,snow.block,11
+Moss 🌱,3365093402,-16,144,15,air,11
+Moss 🌱,3365093402,-1,0,-1,bedrock,11
+Moss 🌱,3365093402,-1,137,-1,stone,11
+Moss 🌱,3365093402,-1,138,-1,dirt,11
+Moss 🌱,3365093402,-1,141,-1,snow.block,11
+Moss 🌱,3365093402,-1,142,-1,air,11
+Moss 🌱,3365093402,0,0,-1,bedrock,11
+Moss 🌱,3365093402,0,137,-1,stone,11
+Moss 🌱,3365093402,0,138,-1,dirt,11
+Moss 🌱,3365093402,0,141,-1,snow.block,11
+Moss 🌱,3365093402,0,142,-1,air,11
+Moss 🌱,3365093402,15,0,16,bedrock,11
+Moss 🌱,3365093402,15,136,16,stone,11
+Moss 🌱,3365093402,15,137,16,stone,11
+Moss 🌱,3365093402,15,140,16,stone,11
+Moss 🌱,3365093402,15,141,16,air,11
+Moss 🌱,3365093402,16,0,16,bedrock,11
+Moss 🌱,3365093402,16,136,16,stone,11
+Moss 🌱,3365093402,16,137,16,stone,11
+Moss 🌱,3365093402,16,140,16,stone,11
+Moss 🌱,3365093402,16,141,16,air,11
+Moss 🌱,3365093402,1000000,0,-1000000,bedrock,17
+Moss 🌱,3365093402,1000000,57,-1000000,stone,17
+Moss 🌱,3365093402,1000000,58,-1000000,stone,17
+Moss 🌱,3365093402,1000000,61,-1000000,gravel,17
+Moss 🌱,3365093402,1000000,62,-1000000,water,17
+Moss 🌱,3365093402,-1000000,0,1000000,bedrock,10
+Moss 🌱,3365093402,-1000000,85,1000000,stone,10
+Moss 🌱,3365093402,-1000000,86,1000000,stone,10
+Moss 🌱,3365093402,-1000000,89,1000000,stone,10
+Moss 🌱,3365093402,-1000000,90,1000000,air,10
+Moss 🌱,3365093402,-16,1,-16,coal.ore,11
+Moss 🌱,3365093402,-10,1,-13,iron.ore,11
+Moss 🌱,3365093402,-1,1,-9,redstone.ore,11
+Moss 🌱,3365093402,-16,2,-16,coal.ore,11
+Moss 🌱,3365093402,-16,3,-12,redstone.ore,11
+Moss 🌱,3365093402,-16,3,-11,redstone.ore,11
+Moss 🌱,3365093402,-9,6,-10,lapis.ore,11
+Moss 🌱,3365093402,-16,8,-13,redstone.ore,11
+Moss 🌱,3365093402,-9,10,-14,diamond.ore,11
+Moss 🌱,3365093402,-16,18,-16,gold.ore,11
+Moss 🌱,3365093402,-5,30,-13,emerald.ore,11
+Moss 🌱,3365093402,-7,39,-8,air,11
+Moss 🌱,3365093402,0,1,-11,redstone.ore,11
+Moss 🌱,3365093402,0,1,-10,redstone.ore,11
+Moss 🌱,3365093402,0,1,-9,redstone.ore,11
+Moss 🌱,3365093402,0,5,-13,diamond.ore,11
+Moss 🌱,3365093402,-16,3,1,diamond.ore,11
+Moss 🌱,3365093402,-16,3,2,diamond.ore,11
+Moss 🌱,3365093402,-16,4,1,diamond.ore,11
+Moss 🌱,3365093402,-16,4,2,diamond.ore,11
+Moss 🌱,3365093402,15,9,7,air,11
+Moss 🌱,3365093402,15,10,6,redstone.ore,11
+Moss 🌱,3365093402,15,10,7,redstone.ore,11
+Moss 🌱,3365093402,15,10,8,redstone.ore,11
+Moss 🌱,3365093402,-17,1,-25,redstone.ore,11
+Moss 🌱,3365093402,-17,1,-24,redstone.ore,11
+Moss 🌱,3365093402,-17,1,-17,coal.ore,11
+Moss 🌱,3365093402,-32,2,-32,gold.ore,11
+Moss 🌱,3365093402,16,1,28,coal.ore,11
+Moss 🌱,3365093402,31,2,31,gold.ore,11
+Moss 🌱,3365093402,16,3,20,redstone.ore,11
+Moss 🌱,3365093402,16,3,21,redstone.ore,11
+Moss 🌱,3365093402,1000015,1,-999989,redstone.ore,17
+Moss 🌱,3365093402,1000015,2,-999989,redstone.ore,17
+Moss 🌱,3365093402,1000000,4,-999986,redstone.ore,17
+Moss 🌱,3365093402,1000000,4,-999985,redstone.ore,17
+Moss 🌱,3365093402,-86,88,-96,grass.block,10
+Moss 🌱,3365093402,-86,89,-96,oak.log,10
+Moss 🌱,3365093402,-86,90,-96,oak.log,10
+Moss 🌱,3365093402,-86,91,-96,oak.log,10
+Moss 🌱,3365093402,-86,92,-96,oak.log,10
+Moss 🌱,3365093402,-86,93,-96,oak.log,10
+Moss 🌱,3365093402,-86,94,-96,oak.log,10
+Moss 🌱,3365093402,-86,95,-96,oak.log,10
+Moss 🌱,3365093402,-86,96,-96,oak.log,10
+Moss 🌱,3365093402,-96,88,-86,grass.block,10
+Moss 🌱,3365093402,-96,89,-86,oak.log,10
+Moss 🌱,3365093402,-96,90,-86,oak.log,10
+Moss 🌱,3365093402,-96,91,-86,oak.log,10
+Moss 🌱,3365093402,-96,92,-86,oak.log,10
+Moss 🌱,3365093402,-96,93,-86,oak.log,10
+Moss 🌱,3365093402,-96,94,-86,oak.log,10
+Moss 🌱,3365093402,-96,95,-86,oak.leaves,10
+Moss 🌱,3365093402,-96,96,-86,oak.leaves,10
+Moss 🌱,3365093402,-106,79,-96,grass.block,5
+Moss 🌱,3365093402,-106,80,-96,oak.log,5
+Moss 🌱,3365093402,-106,81,-96,oak.log,5
+Moss 🌱,3365093402,-106,82,-96,oak.log,5
+Moss 🌱,3365093402,-106,83,-96,oak.log,5
+Moss 🌱,3365093402,-106,84,-96,oak.log,5
+Moss 🌱,3365093402,-106,85,-96,oak.leaves,5
+Moss 🌱,3365093402,-106,86,-96,oak.leaves,5
+Moss 🌱,3365093402,-106,87,-96,air,5

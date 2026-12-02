@@ -51,7 +51,7 @@ test('slabs use top/bottom hit positions, combine only matching halves, consume 
     const id = `${wood}.slab`, w = new VoxelWorld({ depth: 0 }); w.setBlock(0, 0, 0, true);
     assert.ok(placeBlock(w, id, hit(0, 0, 0, { x: 1, y: 0, z: 0 }, { x: 1, y: .75, z: .5 }), 0)); assert.equal(w.blockStateAt(1, 0, 0).type, 'top');
     assert.ok(placeBlock(w, id, hit(0, 0, 0, { x: 0, y: -1, z: 0 }), 0)); assert.equal(w.blockStateAt(0, -1, 0).type, 'top');
-    const world = new VoxelWorld({ depth: 3 }), c = new MovementController(world); world.setBlock(0, 0, 0, id); c.teleport({ x: .5, y: 2, z: .5 }); c.inventory.slots[0] = stack(id, 3);
+    const world = new VoxelWorld({ depth: 3 }), c = new MovementController(world); world.setBlock(0, 0, 0, id); c.teleport({ x: .5, y: 2, z: .5 }); c.inventory.insert(id, 3, [0]);
     const p = new BlockPlacement({ controller: c, world, getAim: () => ({ yaw: 0, pitch: -Math.PI / 2 }), canInteract: () => true });
     assert.equal(p.attempt(), true); assert.equal(world.blockStateAt(0, 0, 0).type, 'double'); assert.equal(c.inventory.mainHand.count, 2);
     world.destroyBlock(0, 0, 0, { gameMode: 'survival' }); assert.equal(c.drops.total(), 2n); assert.equal(c.drops.piles[0].item, id);

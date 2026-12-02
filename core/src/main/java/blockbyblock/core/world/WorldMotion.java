@@ -110,8 +110,10 @@ final class WorldMotion {
     private double clipLateralTerrain(int axis, double wanted, double allowed, double[] min, double[] max) {
         double first = wanted > 0 ? Math.ceil(max[axis] - EPSILON) : Math.floor(min[axis] + EPSILON) - 1;
         // Only stored removals can delay the first analytic terrain cell.
-        for (long offset = 0; offset <= storage.removedCount + 1; offset++) {
+        long limit = storage.generator == null ? storage.removedCount + 1 : Long.MAX_VALUE-1;
+        for (long offset = 0; offset <= limit; offset++) {
             double cell = first + Math.signum(wanted) * offset;
+            if (storage.generator != null && !WorldStorage.safe(cell)) break;
             double distance = wanted > 0 ? cell - max[axis] : cell + 1 - min[axis];
             if (wanted > 0 ? distance > allowed : distance < allowed) break;
             double[] low = min.clone(), high = max.clone();

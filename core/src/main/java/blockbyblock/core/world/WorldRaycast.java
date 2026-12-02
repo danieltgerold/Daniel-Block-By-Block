@@ -29,7 +29,7 @@ final class WorldRaycast {
             origin, direction, reach, null);
         if (waterSources) best = candidates(storage.indexedEdits(WorldStorage.Index.SOURCES, min, max),
             origin, direction, reach, best);
-        best = terrain(origin, direction, reach, best);
+        best = terrain(origin, direction, reach, best, waterSources);
         if (best == null) return null;
         return new RaycastHit(best.x, best.y, best.z, best.nx, best.ny, best.nz, best.distance,
             ox + direction[0] * best.distance, oy + direction[1] * best.distance, oz + direction[2] * best.distance);
@@ -50,7 +50,7 @@ final class WorldRaycast {
         return best;
     }
 
-    private RaycastHit terrain(double[] origin, double[] d, double reach, RaycastHit best) {
+    private RaycastHit terrain(double[] origin, double[] d, double reach, RaycastHit best, boolean waterSources) {
         if (storage.depth == 0) return best;
         double entry = 0, end = best != null ? best.distance : reach;
         double[] normal = {0, 0, 0};
@@ -66,7 +66,7 @@ final class WorldRaycast {
         if (entry > end) return best;
         double[][] traversal = initialize(origin, d, entry);
         if (traversal == null) return best;
-        return traverse(traversal, normal, entry, end, best);
+        return traverse(traversal, normal, entry, end, best, origin, d, waterSources, reach);
     }
 
     private static double[][] initialize(double[] origin, double[] d, double entry) {
@@ -85,14 +85,20 @@ final class WorldRaycast {
         return new double[][] {cell, next, step, delta};
     }
 
-    private RaycastHit traverse(double[][] traversal, double[] normal, double distance, double end, RaycastHit best) {
+    private RaycastHit traverse(double[][] traversal, double[] normal, double distance, double end, RaycastHit best,
+                                double[] origin,double[] d,boolean waterSources,double reach) {
         double[] cell = traversal[0], next = traversal[1], step = traversal[2], delta = traversal[3];
         // Only stored removed/partial cells can postpone a full analytic terrain hit.
-        for (long count = 0; count <= storage.removedCount + 3 && distance <= end; count++) {
+        long limit = storage.generator == null ? storage.removedCount + 3 : Long.MAX_VALUE-1;
+        for (long count = 0; count <= limit && distance <= end; count++) {
             if (cell[1] < storage.baseY || cell[1] >= storage.topY) break;
             WorldBlock block = storage.blockAt(cell[0], cell[1], cell[2]);
-            if (block != null && block.fullCube())
+            if (block != null && (block.fullCube() || waterSources && block.generatedWater))
                 return new RaycastHit(cell[0], cell[1], cell[2], normal[0], normal[1], normal[2], distance);
+            if (storage.generator!=null && block!=null && !block.water()) {
+                best=candidates(java.util.List.of(block),origin,d,reach,best);
+                if (best!=null) end=Math.min(end,best.distance);
+            }
             int axis = next[0] <= next[1] ? 0 : 1;
             axis = next[axis] <= next[2] ? axis : 2;
             distance = next[axis];
@@ -105,7 +111,7 @@ final class WorldRaycast {
         return best;
     }
 
-    private static double waterHeight(WorldBlock block) { return block.falling ? 1 : (8 - block.level) / 9.0; }
+    private static double waterHeight(WorldBlock block) { return block.generatedWater || block.falling ? 1 : (8 - block.level) / 9.0; }
 
     private static double[] rayBox(double[] origin, double[] direction, double[] box, double reach) {
         double enter = Double.NEGATIVE_INFINITY, exit = Double.POSITIVE_INFINITY;

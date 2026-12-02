@@ -14,16 +14,22 @@ export function breakingProperties(id) {
     requiresTool, harvestLevel: 0 };
 }
 
+export function miningSpeedMultiplier(definition, item) {
+  const tool = item?.tool;
+  if (!tool || definition.hardness <= 0) return 1;
+  if (tool.type === 'hoe' && definition.tags?.includes('leaves')) return tool.speed;
+  if (tool.type === 'sword' && (definition.tags?.includes('leaves') || definition.tags?.includes('plants'))) return 1.5;
+  return tool.type === definition.preferredTool ? tool.speed ?? 1 : 1;
+}
+
 // Item definitions provide tool: { type, speed, level }. Ordinary
 // held blocks/items have no tool metadata and always use bare-hand speed.
 export function miningProgress(definition, item, { grounded = true, underwater = false } = {}) {
-  const { hardness, unbreakable, preferredTool } = definition;
+  const { hardness, unbreakable } = definition;
   if (unbreakable || hardness < 0) return 0;
   if (hardness === 0) return 1;
-  const tool = item?.tool, effective = Boolean(tool && tool.type === preferredTool);
   const harvest = canHarvest(definition,item);
-  let speed = effective ? tool.speed ?? 1 : 1;
-  if(tool?.type==='sword'&&(definition.tags?.includes('leaves')||definition.tags?.includes('plants')))speed=1.5;
+  let speed = miningSpeedMultiplier(definition, item);
   if (underwater) speed /= 5;
   if (!grounded) speed /= 5;
   return speed / hardness / (harvest ? 30 : 100);

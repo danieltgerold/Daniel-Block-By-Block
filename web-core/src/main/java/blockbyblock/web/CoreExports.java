@@ -6,6 +6,7 @@ import blockbyblock.core.entity.PlayerInput;
 import blockbyblock.core.math.Trig;
 import blockbyblock.core.world.RaycastHit;
 import blockbyblock.core.world.VoxelWorld;
+import blockbyblock.core.world.GeneratedTerrain;
 import blockbyblock.core.world.WorldBlock;
 import blockbyblock.core.world.shape.BlockDefinition;
 import blockbyblock.core.world.shape.BlockGeometry;
@@ -44,6 +45,17 @@ public final class CoreExports {
         refreshState();
     }
 
+    @JSExport public static void resetGenerated(String seed) {
+        world = VoxelWorld.generated(seed);
+        player = new Player();
+        refreshState();
+    }
+
+    @JSExport public static String blockIdAt(double x,double y,double z) { return world.blockIdAt(x,y,z); }
+
+    @JSExport public static int biomeAt(double x,double z) { return world.biomeAt((long)x,(long)z); }
+    @JSExport public static double terrainSeedHash(String seed) { return Integer.toUnsignedLong(GeneratedTerrain.seedHash(seed)); }
+
     @JSExport public static void setPosition(double x, double y, double z) {
         player.x = x;
         player.y = y;
@@ -57,9 +69,8 @@ public final class CoreExports {
         if (!changed) {
             String id = null;
             if (solid) {
-                String[] layers = world.getLayers();
-                double index = y - world.getBaseY();
-                id = index >= 0 && index < layers.length ? layers[(int) index] : "dirt";
+                id = world.baseBlockIdAt(x,y,z);
+                if (id == null) id = "dirt";
             }
             requireNoOp(x, y, z, id, id == null ? null : projectedState(BlockDefinition.forId(id),
                 "", "", "", "", "", false), 0, false);

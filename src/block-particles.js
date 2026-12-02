@@ -1,6 +1,8 @@
+import { texturePixels } from './block-textures.js';
 import { playerBounds } from './voxel-world.js';
 import { VISUAL_QUALITY } from './visual-quality.js';
 
+const crumbPixels = new Map();
 export const PARTICLE_LIMIT = 1024;
 export const landingParticleCount = distance => {
   const power = Math.max(0, Math.floor(distance + .000001 - 3));
@@ -69,7 +71,7 @@ export class BlockParticles {
     Object.assign(p, at, { px: at.x, py: at.y, pz: at.z, vx: velocity.x, vy: velocity.y, vz: velocity.z,
       halfSize: (.05 + this.random() * .05) * scale, side: .2 * scale,
       life: Math.floor(4 / (this.random() * .9 + .1)), age: 0,
-      u: this.random() * .75, v: this.random() * .75, texture: block.definition.particleTexture, kind });
+      u: this.random() * .75, v: this.random() * .75, uvScale: .25, texture: block.definition.particleTexture, kind });
     const tint = typeof block.definition.particleTint === 'function' ? block.definition.particleTint(block) : block.definition.particleTint ?? [1, 1, 1];
     for (let i = 0; i < 3; i++) p.tint[i] = .6 * tint[i];
     if (small) { p.vx *= .2; p.vz *= .2; p.vy = (p.vy - .1) * .2 + .1; }
@@ -84,7 +86,19 @@ export class BlockParticles {
     for (let i = this.active.length - 1; i >= 0; i--) {
       const p = this.pool[this.active[i]];
       if (++p.age >= p.life) { this.retire(i); continue; }
-      p.px = p.x; p.py = p.y; p.pz = p.z; p.vy -= .04;
+      p.px = p.x; p.py = p.y; p.pz = p.z;
+      if (p.kind === 'bubble') {
+        p.x += p.vx; p.y += p.vy; p.z += p.vz;
+        if (!this.world.fluids.submerged(p)) this.retire(i);
+        continue;
+      }
+      if (p.kind === 'smoke') {
+        p.x += p.vx; p.y += p.vy; p.z += p.vz;
+        p.vx *= .87; p.vy *= .84; p.vz *= .87;
+        p.halfSize *= 1.045;
+        continue;
+      }
+      p.vy -= .04;
       const half = p.side / 2;
       const motion = this.world.movePlayer({ x: p.x, y: p.y - half, z: p.z, size: 1 }, { x: p.vx, y: p.vy, z: p.vz }, half, p.side);
       p.x = motion.x; p.y = motion.y + half; p.z = motion.z;
@@ -102,6 +116,62 @@ export class BlockParticles {
       const cell = sample ^ (sample >>> 2) ^ (sample >>> 4); // Mix spatial axes, retaining all 64 cells at normal quality.
       const x = (Math.floor(cell / 16) + .5) / 4, y = (Math.floor(cell / 4) % 4 + .5) / 4, z = (cell % 4 + .5) / 4;
       this.spawn(block, { x: block.x + x, y: block.y + y, z: block.z + z }, { x: x - .5, y: y - .5, z: z - .5 }, false, 'break');
+    }
+  }
+  criticalHit(mob) { this.burst('critical', { x: mob.x, y: mob.y + mob.height * .68, z: mob.z }, 8); }
+  explosion(at, blocks) {
+    this.burst('smoke', at, 18);
+    const count = this.eventCount(Math.min(24, blocks.length * 3), at);
+    for (let i = 0; i < count; i++) {
+      const block = blocks[Math.floor(i * blocks.length / count)];
+      const center = { x: block.x + .25 + .5 * this.random(), y: block.y + .25 + .5 * this.random(), z: block.z + .25 + .5 * this.random() };
+      this.spawn(block, center, { x: center.x - at.x, y: center.y - at.y, z: center.z - at.z }, false, 'blast');
+    }
+  }
+  burst(kind, at, size) {
+    const count = this.eventCount(size, at);
+    for (let index = 0; index < count; index++) {
+      const angle = this.random() * Math.PI * 2, spread = .08 + this.random() * .13;
+      const p = this.allocate(at);
+      if (!p) continue;
+      Object.assign(p, at, { px: at.x, py: at.y, pz: at.z, vx: Math.cos(angle) * spread, vz: Math.sin(angle) * spread,
+        vy: .13 + this.random() * .14, halfSize: .065 + this.random() * .035, side: .1,
+        life: 8 + Math.floor(this.random() * 5), age: 0, texture: 'particle.' + kind, kind,
+        u: 0, v: 0, uvScale: 1 });
+      p.tint.fill(1);
+      if (kind === 'smoke') p.halfSize *= 2;
+    }
+  }
+  bubbles(eye,size) {
+    const count = this.eventCount(8,eye), random = this.random;
+    for (let i=0;i<count;i++) {
+      const at = { x:eye.x+(random()-.5)*.5*size, y:eye.y-random()*.45*size, z:eye.z+(random()-.5)*.5*size };
+      if (!this.world.fluids.submerged(at)) Object.assign(at,eye);
+      const p = this.allocate(at);
+      if (!p) continue;
+      Object.assign(p,at,{px:at.x,py:at.y,pz:at.z,vx:(random()-.5)*.025,vy:.04+random()*.04,
+        vz:(random()-.5)*.025,halfSize:.025+random()*.025,life:16+Math.floor(random()*10),age:0,
+        texture:'particle.bubble',kind:'bubble',u:0,v:0,uvScale:1});
+      p.tint.fill(1);
+    }
+  }
+  foodCrumbs(texture,at,direction,requested) {
+    if (!crumbPixels.has(texture)) {
+      const rgba = texturePixels(texture), available = [];
+      if (rgba) for (let i=0;i<256;i++) if (rgba[i*4+3] >= 250) available.push(i);
+      crumbPixels.set(texture,available);
+    }
+    const pixels = crumbPixels.get(texture);
+    if (!pixels.length) return;
+    const count = this.eventCount(requested,at), rng = this.random;
+    for (let i=0;i<count;i++) {
+      const p = this.allocate(at);
+      if (!p) continue;
+      const texel = pixels[Math.floor(rng()*pixels.length)], spread = () => (rng()-.5)*.16;
+      Object.assign(p,at,{px:at.x,py:at.y,pz:at.z,vx:direction.x*.10+spread(),vy:direction.y*.10+.07+spread(),
+        vz:direction.z*.10+spread(),halfSize:.019+rng()*.021,side:.05,life:9+Math.floor(rng()*5),age:0,
+        texture,kind:'crumb',u:(texel%16+.12)/16,v:(15-Math.floor(texel/16)+.12)/16,uvScale:.76/16});
+      p.tint.fill(1);
     }
   }
   hitBlock(block, hit) {

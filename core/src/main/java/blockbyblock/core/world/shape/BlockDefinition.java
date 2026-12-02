@@ -59,6 +59,7 @@ public final class BlockDefinition {
     private static final BlockDefinition[] ALL = GeneratedBlocks.all();
     static {
         for (BlockDefinition definition : ALL) BY_ID.put(definition.id, definition);
+        for (BlockDefinition definition : GeneratedBiomeBlocks.all()) BY_ID.putIfAbsent(definition.id, definition);
     }
 
     /** Every block in registration order. */

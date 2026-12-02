@@ -1,0 +1,14 @@
+.bbb-esc.companion-panel { align-items: end; justify-items: start; padding: 16px; background: #10231e35; }
+.companion-panel .esc-panel { width: min(460px, 100%); padding: 14px; }
+.companion-panel h1 { text-align: left; font-size: 21px; margin: 0 0 8px; }
+.companion-log { max-height: min(24vh, 165px); overflow: auto; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
+.companion-log p { margin: 4px 0; }
+.companion-log strong { color: #f0ce77; }
+.companion-entry { display: flex; gap: 6px; margin-top: 10px; }
+.companion-entry input { flex: 1; min-width: 0; color: inherit; background: #142922; border: 1px solid #819584; padding: 6px; font: inherit; }
+.companion-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.companion-suggestions[hidden] { display: none; }
+.companion-suggestions button { padding: 4px 7px; color: inherit; background: #203930; border: 1px solid #688777; border-radius: 4px; font: inherit; font-size: 12px; cursor: pointer; }
+.companion-suggestions button:hover, .companion-suggestions button:focus-visible { background: #315346; }
+.companion-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.companion-panel .esc-button { min-height: 34px; width: auto; font-size: 13px; }

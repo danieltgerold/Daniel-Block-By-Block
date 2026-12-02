@@ -1,25 +1,67 @@
-// Optional definition hooks keep special blocks out of common cube mechanics.
-// Cover checks are intentionally simplified opacity tests, not Java light propagation.
+import { CROPS } from './crop-data.js';
+import { hasGrowingLight } from './world-light.js';
+
+export const CARROT_CROP = 'carrot.crop';
+const coverKillsGrass = (world, x, y, z) => world.isOpaqueSolid(x, y, z)
+  || world.blockIdAt(x, y, z) === 'water';
+
 export const grassBehavior = Object.freeze({
-  neighborChanged(world, block) {
-    if (world.isOpaqueSolid(block.x, block.y + 1, block.z)) world.setBlock(block.x, block.y, block.z, 'dirt');
-  },
-  tick(world, block, random) {
-    if (world.isOpaqueSolid(block.x, block.y + 1, block.z)) {
-      world.setBlock(block.x, block.y, block.z, 'dirt'); return;
+  randomTick(world, { x, y, z }, random) {
+    if (coverKillsGrass(world, x, y + 1, z)) {
+      world.setBlock(x, y, z, 'dirt');
+      return;
     }
-    const offset = () => Math.floor(random() * 3) - 1;
-    const x = block.x + offset(), y = block.y + offset(), z = block.z + offset();
-    if (world.blockIdAt(x, y, z) === 'dirt' && !world.isOpaqueSolid(x, y + 1, z)) world.setBlock(x, y, z, 'grass.block');
+    if (!hasGrowingLight(world, x, y + 1, z)) return;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const gx = x + Math.floor(random() * 3) - 1;
+      const gy = y + Math.floor(random() * 5) - 3;
+      const gz = z + Math.floor(random() * 3) - 1;
+      if (world.blockIdAt(gx, gy, gz) === 'dirt' && !coverKillsGrass(world,gx,gy+1,gz)) world.setBlock(gx, gy, gz, 'grass.block');
+    }
   },
 });
+
+const hasSolidCover = (world, x, y, z) => world.blockAt(x, y + 1, z)?.definition.solid;
 export const farmlandBehavior = Object.freeze({
-  neighborChanged(world,b) {if(world.isOpaqueSolid(b.x,b.y+1,b.z))world.setBlock(b.x,b.y,b.z,'dirt');},
-  tick(world,b) {
-    if(world.isOpaqueSolid(b.x,b.y+1,b.z)){world.setBlock(b.x,b.y,b.z,'dirt');return;}
-    let wet=false;
-    for(let x=-4;x<=4&&!wet;x++)for(let z=-4;z<=4&&!wet;z++)for(let y=0;y<=1;y++)if(world.blockIdAt(b.x+x,b.y+y,b.z+z)==='water'){wet=true;break;}
-    const moisture=wet?7:Math.max(0,b.state.moisture-1),dryTicks=wet||moisture?0:(b.state.dryTicks??0)+1;
-    world.setBlock(b.x,b.y,b.z,dryTicks>=30?'dirt':'farmland',dryTicks>=30?{}:{moisture,dryTicks});
+  neighborChanged(world, { x, y, z }) {
+    if (hasSolidCover(world, x, y, z)) world.randomTicks.scheduleFarmland(x, y, z);
+  },
+  scheduledTick(world, { x, y, z }) {
+    if (hasSolidCover(world, x, y, z)) world.setBlock(x, y, z, 'dirt');
+  },
+  randomTick(world, { x, y, z, state }) {
+    for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) for (let dy = 0; dy <= 1; dy++) {
+      if (world.blockIdAt(x + dx, y + dy, z + dz) !== 'water') continue;
+      if (state.moisture !== 7) world.setBlock(x, y, z, 'farmland', { moisture: 7 });
+      return;
+    }
+    if (state.moisture > 0) world.setBlock(x, y, z, 'farmland', { moisture: state.moisture - 1 });
+    else if (!CROPS[world.blockIdAt(x, y + 1, z)]) world.setBlock(x, y, z, 'dirt');
+  },
+});
+
+export function carrotGrowthSpeed(world, { x, y, z, id = CARROT_CROP }) {
+  let speed = 1;
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+    if (world.blockIdAt(x + dx, y - 1, z + dz) !== 'farmland') continue;
+    const fertility = world.blockStateAt(x + dx, y - 1, z + dz).moisture > 0 ? 3 : 1;
+    speed += dx || dz ? fertility / 4 : fertility;
+  }
+  const carrot = (dx, dz) => world.blockIdAt(x + dx, y, z + dz) === id;
+  const crowded = (carrot(-1, 0) || carrot(1, 0)) && (carrot(0, -1) || carrot(0, 1))
+    || carrot(-1, -1) || carrot(1, -1) || carrot(-1, 1) || carrot(1, 1);
+  return crowded ? speed / 2 : speed;
+}
+
+export const carrotBehavior = Object.freeze({
+  neighborChanged(world, { x, y, z }) {
+    if (!world.loading && world.blockIdAt(x, y - 1, z) !== 'farmland') world.destroyBlock(x, y, z, { gameMode: world.getGameMode?.() });
+  },
+  randomTick(world, block, random) {
+    const { x, y, z, state } = block;
+    if (state.age < 7 && hasGrowingLight(world, x, y, z)
+      && random() < 1 / (Math.floor(25 / carrotGrowthSpeed(world, block)) + 1)) {
+      world.setBlock(x, y, z, block.id, { age: state.age + 1 });
+    }
   },
 });

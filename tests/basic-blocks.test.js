@@ -94,17 +94,15 @@ test('all block kinds place/consume, break/drop their own item, retain Creative 
     const world = new VoxelWorld({ depth: 3 }), c = new MovementController(world);
     world.setBlock(0, 1, 0, id); c.teleport({ x: 3.5, y: 0, z: .5 }); c.setGameMode(mode);
     c.particles = new BlockParticles(world, { random: () => .5 });
-    c.inventory.slots[0] = stack(id, 2);
+    c.inventory.insert(id, 2, [0]);
     const placement = new BlockPlacement({ controller: c, world, getAim: () => ({ yaw: Math.PI / 2, pitch: 0 }), canInteract: () => true });
     assert.equal(placement.attempt(), true); assert.equal(world.blockIdAt(1, 1, 0), id);
     assert.equal(c.inventory.mainHand.count, mode === 'survival' ? 1 : 2);
     assert.equal(breakTargetBlock({ controller: c, world, yaw: Math.PI / 2, pitch: 0 }), true);
     assert.equal(c.particles.active.length, 64);
     assert.ok(c.particles.pool.every(p => p.texture === BLOCK_TYPES.get(id).particleTexture));
-    // Stone, cobblestone and the furnace require a pickaxe, so bare-hand breaking drops nothing.
-    const harvested = mode === 'survival' && !['stone', 'cobblestone', 'furnace'].includes(id);
-    assert.equal(c.drops.total(), harvested ? 1n : 0n);
-    if (harvested) assert.equal(c.drops.piles[0].item, id === 'grass.block' ? 'dirt' : id);
+    assert.equal(c.drops.total(), mode === 'survival' ? 1n : 0n);
+    if (mode === 'survival') assert.equal(c.drops.piles[0].item, id === 'grass.block' ? 'dirt' : id);
     c.inventory.slots[0] = null; c.inventory.slots[9] = stack(id, 7);
     assert.equal(c.pickBlock(Math.PI / 2, 0), true); assert.equal(c.inventory.mainHand.id, id);
     assert.equal(c.inventory.mainHand.count, mode === 'survival' ? 7 : 1);
@@ -127,8 +125,11 @@ test('mixed faces mesh by texture, keep hidden faces culled and repeat pixel til
     assert.equal(Math.max(...uv), 16, 'Merged 16-block top repeats sixteen times, not once');
   }
   const renderer = new ChunkRenderer(w, new THREE.Scene(), getBlockAssets().material);
-  const entry = renderer.rebuild(0, 0, 1); assert.equal(entry.mesh.geometry.groups.length, textures.length);
-  assert.ok(entry.mesh.material.every((m, i) => m.map === getFaceTexture(mesh.groups[i].texture))); renderer.dispose();
+  const entry=renderer.rebuild(0,0,1);
+  assert.ok(entry.terrain.length<textures.length);
+  assert.ok(entry.terrain.every(mesh=>mesh.geometry.groups.length===0 && mesh.geometry.getAttribute('tile')));
+  assert.equal(entry.terrain.reduce((count,mesh)=>count+mesh.geometry.index.count,0),mesh.indices.length);
+  renderer.dispose();
   const live = new ChunkRenderer(w, new THREE.Scene(), getBlockAssets().material);
   const tracked = live.rebuild(0, 0, 1); w.setBlock(0, 1, 0, 'stone');
   assert.equal(w.blockIdAt(0, 0, 0), 'dirt'); assert.equal(tracked.dirty, true);

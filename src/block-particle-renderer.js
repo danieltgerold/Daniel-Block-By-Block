@@ -5,11 +5,12 @@ const vertexShader = `
 attribute vec3 particleCenter;
 attribute float particleSize;
 attribute vec2 particleCrop;
+attribute float particleUvScale;
 attribute vec3 particleTint;
 varying vec2 vParticleUv;
 varying vec3 vParticleTint;
 void main() {
-  vParticleUv = uv * 0.25 + particleCrop;
+  vParticleUv = uv * particleUvScale + particleCrop;
   vParticleTint = particleTint;
   vec4 mv = modelViewMatrix * vec4(particleCenter, 1.0);
   mv.xy += position.xy * particleSize;
@@ -41,7 +42,7 @@ export class BlockParticleRenderer {
       const geometry = new THREE.InstancedBufferGeometry();
       geometry.setIndex(this.quad.index); geometry.setAttribute('position', this.quad.getAttribute('position')); geometry.setAttribute('uv', this.quad.getAttribute('uv'));
       const attributes = {};
-      for (const [name, size] of [['particleCenter', 3], ['particleSize', 1], ['particleCrop', 2], ['particleTint', 3]]) {
+      for (const [name, size] of [['particleCenter', 3], ['particleSize', 1], ['particleCrop', 2], ['particleUvScale', 1], ['particleTint', 3]]) {
         attributes[name] = new THREE.InstancedBufferAttribute(new Float32Array(PARTICLE_LIMIT * size), size).setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute(name, attributes[name]);
       }
@@ -74,7 +75,7 @@ export class BlockParticleRenderer {
         const p = system.pool[id], batch = this.batch(p.texture); if (!batch) continue;
         const n = batch.count++, a = batch.attributes;
         a.particleCenter.setXYZ(n, this.positions[id * 3] - this.view.position.x, this.positions[id * 3 + 1] - this.view.position.y, this.positions[id * 3 + 2] - this.view.position.z);
-        a.particleSize.setX(n, p.halfSize); a.particleCrop.setXY(n, p.u, p.v); a.particleTint.setXYZ(n, ...p.tint);
+        a.particleSize.setX(n, p.halfSize); a.particleCrop.setXY(n, p.u, p.v); a.particleUvScale.setX(n, p.uvScale ?? .25); a.particleTint.setXYZ(n, ...p.tint);
       }
     } else system.setView(null);
     for (const batch of this.batches.values()) {

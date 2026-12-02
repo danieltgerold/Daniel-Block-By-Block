@@ -93,5 +93,12 @@ export class RecipeBookUI {
       cell.classList.toggle('missing', !source.some(s => s?.id === this.furnaceGhost?.input));
     });
   }
-  dispose() { for (const remove of this.removers) remove(); }
+  dispose() {
+    for (const remove of this.removers) remove();
+    this.root.hidden = true;
+    this.list.replaceChildren();
+    this.ghostGrid.replaceChildren();
+    this.search.value = '';
+    this.only.checked = false;
+  }
 }

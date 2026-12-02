@@ -51,7 +51,7 @@ test('instant breaks capture the actual block before removal, create exactly 64 
   const definition = registerBlockType({ id: 'particle.tinted', particleTexture: 'tinted.texture', particleTint: [.5, .25, 1] });
   for (const mode of ['survival', 'creative']) {
     const c = setup(new VoxelWorld({ depth: 0 })); c.setGameMode(mode); c.teleport({ x: 3.5, y: 0, z: .5 });
-    c.world.setBlock(0, 1, 0, true); c.world.blockAt = (x, y, z) => c.world.hasBlock(x, y, z) ? { x, y, z, definition } : null;
+    c.world.setBlock(0, 1, 0, true); c.world.blockAt = (x, y, z) => c.world.hasBlock(x, y, z) ? { x, y, z, id:definition.id, definition, state:definition.defaultState } : null;
     c.inventory.insert('dirt', 10);
     assert.equal(breakTargetBlock({ controller: c, world: c.world, yaw: Math.PI / 2, pitch: 0 }), true);
     const particles = values(c.particles); assert.equal(particles.length, 64);
@@ -105,14 +105,35 @@ test('nearest-filter particle textures and per-texture billboard batches are sha
   registerParticleTexture('future.texture', getBlockAssets().texture); assert.equal(getParticleTexture('future.texture'), particleMap); renderer.dispose();
 });
 
-test('adaptive quality has sustained thresholds, gradual recovery, ignores inactive time and respects a known frame cap', () => {
-  const q = new AdaptiveVisualQuality(); let time = 0;
-  const frames = (fps, seconds) => { for (let i = 0; i < fps * seconds; i++) { time += 1000 / fps; q.recordFrame(time); } };
-  frames(60, 1); frames(42, 4); assert.equal(q.level, 1); frames(25, 4); assert.equal(q.level, 2);
-  q.recordFrame(time + 60000, { active: false }); time += 60000; assert.equal(q.level, 2);
-  frames(60, 7); assert.equal(q.level, 1); frames(60, 6); assert.equal(q.level, 0);
-  const capped = new AdaptiveVisualQuality({ frameRateCap: 30 }); for (let i = 0; i < 300; i++) capped.recordFrame(i * 1000 / 30);
-  assert.equal(capped.level, 0); near(capped.target, 30);
+test('adaptive quality responds near 60 FPS, reduces effects first and recovers in steps', () => {
+  const q = new AdaptiveVisualQuality();
+  const pressure = new AdaptiveVisualQuality();
+  const capped = new AdaptiveVisualQuality({ frameRateCap:30 });
+  const times = new Map();
+  const frames=(quality,fps,seconds,options={})=>{
+    let time = times.get(quality) ?? 0;
+    for (let i=0;i<fps*seconds;i++) { time+=1000/fps; quality.recordFrame(time,options); }
+    times.set(quality,time);
+  };
+  for (const [quality,options] of [[q,{}],[pressure,{chunkMs:6,uploadBytes:500000}]]) {
+    frames(quality,53,.65,options); assert.equal(quality.level,0);
+    frames(quality,53,1,options); assert.equal(quality.level,1);
+    frames(quality,53,2.25,options); assert.equal(quality.level,2);
+    assert.equal(quality.resolutionSteps+quality.distanceSteps,0);
+    frames(quality,53,2.35,options);
+  }
+  assert.equal(q.pixelRatio(1),.875); assert.equal(q.distance(10),10);
+  assert.equal(pressure.pixelRatio(1),1); assert.equal(pressure.distance(10),8);
+  assert.ok(pressure.chunkWorkScale<q.chunkWorkScale);
+
+  q.recordFrame(times.get(q)+60000,{active:false});
+  times.set(q,times.get(q)+60000);
+  assert.equal(q.resolutionSteps,1);
+  frames(q,60,3); assert.equal(q.resolutionSteps,1);
+  frames(q,60,4); assert.equal(q.resolutionSteps,0); assert.equal(q.level,2);
+  frames(q,60,6.35); assert.equal(q.level,1);
+  frames(q,60,6.35); assert.equal(q.level,0);
+  frames(capped,30,10); assert.equal(capped.level,0); near(capped.target,30);
 });
 
 test('reduced/low effects thin single events, spread bursts, cap the pool and skip only cosmetic merge visuals', () => {

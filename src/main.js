@@ -1,71 +1,125 @@
-﻿import * as THREE from 'three';
-import { MovementController } from './movement.js';
-import { VoxelWorld } from './voxel-world.js';
+import { trySleep } from './bed.js';
+import { DIRECTIONS } from './block-shapes.js';
+import * as THREE from 'three';
+import { MOVEMENT } from './movement.js';
+import { setSkyLoss, shadeEntity } from './daylight-material.js';
+import { WorldSky } from './world-sky.js';
+import { EntityFlames, ScreenFlames, flameFrame } from './entity-flames.js';
+import { showsFlames } from './living-effects.js';
+import { PLAYER_HALF_WIDTH, playerBounds } from './voxel-world.js';
 import { ChunkRenderer } from './chunk-renderer.js';
 import { BlockOutline } from './block-outline.js';
 import { EntityHitboxes } from './entity-hitboxes.js';
+import { ArrowRenderer } from './arrow-renderer.js';
+import { MobRenderer } from './mob-renderer.js';
+import { BoatRenderer } from './boat-renderer.js';
+import { ImpactAudio } from './impact-audio.js';
+import { BackgroundMusic } from './background-music.js';
+import { connectAudioSettings } from './audio-settings.js';
+import { PlayerMotionAudio } from './movement-audio.js';
+import { PrimedTntRenderer } from './explosion-visuals.js';
 import { GameplayHUD, gameSimulationRunning, updateCrosshair } from './gameplay-hud.js';
 import { InventoryUI } from './inventory-ui.js';
 import { InventoryPreview } from './inventory-preview.js';
+import { applyPlayerSkin, PlayerSkinPreference, skinPortrait } from './player-skin.js';
+import { SkinEditor } from './skin-editor.js';
 import { DroppedItemRenderer } from './dropped-item-renderer.js';
 import { FallingBlockRenderer } from './falling-block-renderer.js';
-import { getBlockAssets } from './block-assets.js';
+import { getFaceMaterial, getFaceTexture } from './block-assets.js';
+import { updateTerrainFlame } from './terrain-materials.js';
 import { BlockParticles } from './block-particles.js';
 import { BlockParticleRenderer } from './block-particle-renderer.js';
 import { AdaptiveVisualQuality } from './visual-quality.js';
-import { RenderPreferences } from './render-preferences.js';
+import { RenderPreferences, renderDistanceSettings } from './render-preferences.js';
 import { applyCameraReaction } from './player-reactions.js';
-import { BlockPlacement, bindPlacementInput } from './block-placement.js';
+import { BlockPlacement } from './block-placement.js';
+import { GameMenu } from './game-menu.js';
+import { CompanionPanel } from './companion-ui.js';
+import { TitleMenu } from './title-menu.js';
+import { WorldSaveQueue, WorldStore } from './world-store.js';
+import { captureWorld, DEFAULT_WORLD_VIEW, downloadWorld } from './world-save.js';
+import { PlayerInventory } from './inventory.js';
+import { SignEditor, SignTextRenderer } from './wood-sign-ui.js';
+import { textureIcon } from './block-icons.js';
+import { KeyBindings } from './key-bindings.js';
 import { BlockBreaking } from './block-breaking.js';
 import { BreakingIndicator } from './breaking-indicator.js';
 import { ChatUI, isTextEntry } from './chat-ui.js';
 import { createPlayerModel, animatePlayerModel, nextCameraMode, updatePlayerCamera,
-  createEmptyHand, updateEmptyHand, renderPlayerScene, syncEquipment } from './player-visuals.js';
+  createEmptyHand, updateEmptyHand, sizeFirstPersonView, renderPlayerScene, syncEquipment } from './player-visuals.js';
 import './style.css';
+import './menu-art/escape-menu-art.css';
+import './game-menu.css';
+import './companion-ui.css';
+import './title-menu.css';
+import './skin-editor.css';
 
 const canvas = document.querySelector('#world');
-const intro = document.querySelector('#intro');
 const startButton = document.querySelector('#start');
 const startNote = document.querySelector('#start-note');
+const quitButton = document.querySelector('#quit-to-title');
+const saveError = document.querySelector('#world-save-error');
+const saveNotice = document.querySelector('#world-save-notice');
+const saveRecovery = document.querySelector('#world-save-recovery');
+const worldStore = new WorldStore();
 const crosshair = document.querySelector('#crosshair');
 let profileStorage = null;
 try { profileStorage = window.localStorage; } catch { /* Session settings still work. */ }
 const renderPreferences = new RenderPreferences(document,profileStorage,()=>resizeRenderer());
-const world = new VoxelWorld();
-const controller = new MovementController(world);
-controller.respawn(world.findSpawn());
+const skinPreference = new PlayerSkinPreference(document,profileStorage);
+let session = null, world = null, controller = null, inventoryUI = null, chunks = null;
+let renderer, inventoryPreview, skinPreview, skinEditor, particleRenderer, breaking, placement;
+let signEditor;
+let companionPanel, nextCompanionUpdate = 0;
 let yaw = 0;
 let pitch = -0.12;
-controller.getAim = () => ({ yaw, pitch });
 let active = false;
+let enteredPlay = false;
 let previousTime = null;
 let cameraMode = 0;
-let hitboxesVisible = false;
-
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(renderPreferences.pixelRatio(window.devicePixelRatio));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
+let developerMode = false;
+const pumpkinMask=document.createElement('img');
+pumpkinMask.className='pumpkin-mask'; pumpkinMask.alt=''; pumpkinMask.src=textureIcon('pumpkin.mask'); pumpkinMask.hidden=true;
+document.body.append(pumpkinMask);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#c6dfe9');
 scene.fog = new THREE.Fog('#c6dfe9', 55, 140);
+const sky = new WorldSky(scene);
 const playerModel = createPlayerModel();
 scene.add(playerModel);
 const hitboxes = new EntityHitboxes(scene);
+const mobRenderer = new MobRenderer(scene);
+const boatRenderer = new BoatRenderer(scene);
+const signText=new SignTextRenderer(scene,document);
+const arrowRenderer = new ArrowRenderer(scene);
+const impactAudio = new ImpactAudio();
+const music = new BackgroundMusic(document);
+connectAudioSettings(document,profileStorage,impactAudio,music);
+function unlockAudio() {
+  impactAudio.unlock();
+  music.unlock();
+}
+document.addEventListener('pointerdown',unlockAudio,{ capture:true });
+document.addEventListener('keydown',unlockAudio,{ capture:true });
+document.addEventListener('click', event => {
+  if (event.target.closest?.('button:not(:disabled):not(.inventory-slot)')) impactAudio.play('ui.click');
+}, { capture:true });
+document.addEventListener('change', event => {
+  if (event.target.matches?.('#intro select, #intro input:is([type=range],[type=checkbox])')) impactAudio.play('ui.click');
+});
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 500);
-const baseFov = camera.fov;
 camera.rotation.order = 'YXZ';
 const emptyHand = createEmptyHand(camera.aspect);
+applySelectedSkin();
+const playerFlames = new EntityFlames(), screenFlames = new ScreenFlames();
+scene.add(playerFlames.root);
+let showScreenFlames = false;
 
 // Reuse crisp block textures and materials across all generated ground layers.
-const material = getBlockAssets(renderer.capabilities.getMaxAnisotropy()).material;
-const chunks = new ChunkRenderer(world, scene, material);
 const droppedRenderer = new DroppedItemRenderer(scene);
 const fallingRenderer = new FallingBlockRenderer(scene);
-const visualQuality = new AdaptiveVisualQuality();
-controller.particles = new BlockParticles(world, { quality: visualQuality });
-const particleRenderer = new BlockParticleRenderer(scene);
+const primedTntRenderer = new PrimedTntRenderer(scene);
+let visualQuality, renderMs = 0;
 const selection = new BlockOutline();
 selection.visible = false;
 scene.add(selection);
@@ -75,86 +129,333 @@ function targetBlock(feet = controller.renderState()) {
   return controller.targetBlock(feet, yaw, pitch);
 }
 
-const breaking = new BlockBreaking({ controller, world, getAim: () => ({ yaw, pitch }),
-  canInteract: () => active && document.pointerLockElement === canvas && document.hasFocus() && !document.hidden,
-  onBreak: (x, y, z) => chunks.invalidateBlock(x, z, true) });
-const placement = new BlockPlacement({ controller, world, getAim: () => ({ yaw, pitch }),
-  onUse: block => {
-    if (block.definition.interaction === 'furnace') { chatUI.openFurnace(world.furnaceAt(block.x, block.y, block.z)); return true; }
-    if (block.definition.interaction !== 'crafting.table') return false; chatUI.openInventory(3); return true;
-  },
-  canInteract: () => active && document.pointerLockElement === canvas && document.hasFocus() && !document.hidden,
-  onPlace: (x, y, z) => { chunks.invalidateBlock(x, z, true); controller.lowerMainHand(); } });
-bindPlacementInput(placement, canvas, document, window);
-controller.onTick = player => {
-  if (!active) return;
-  breaking.tick();
-  placement.tick();
-};
-canvas.addEventListener('mousedown', event => {
-  if (active && event.button === 1) {
-    event.preventDefault(); controller.pickBlock(yaw, pitch); return;
-  }
-  // The click that captures the mouse does not also break a block.
-  if (!active || event.button !== 0) return;
-  event.preventDefault();
-  if (event.button === 0) {
-    breaking.press();
-  }
-});
-document.addEventListener('mouseup', event => { if (event.button === 0) controller.setMining(false); });
-
-function clearInput(options) { controller.pause(options); }
+function clearInput(options) { controller?.pause(options); }
+function runGameAction(action, pressed) {
+  if (!session) return;
+  if (action === 'use') {
+    if (pressed) placement.press(); else placement.release();
+  } else if (action === 'attack') {
+    if (pressed) breaking.press(); else controller.setMining(false);
+  } else if (action === 'pick' && pressed && placement.canInteract()) controller.pickBlock(yaw, pitch);
+}
 function renderInputMode(mode) {
   active = mode === 'playing';
-  intro.hidden = mode !== 'menu';
+  if (active && !enteredPlay) { enteredPlay = true; controller.melee.startCharged(); }
+  gameMenu.open(mode === 'menu' || mode === 'title-settings', mode === 'title-settings' ? 'settings' : 'home');
+  if (mode !== 'sign') signEditor?.hide();
+  if (mode !== 'companion') companionPanel?.hide();
+  document.getElementById('bed-controls').hidden = mode !== 'sleeping';
   document.getElementById('death-screen').hidden = mode !== 'death';
   updateCrosshair(crosshair, mode, cameraMode);
   document.body.classList.toggle('is-playing', active);
-  document.body.classList.toggle('world-view', mode !== 'menu');
-  hud.root.hidden = mode === 'menu' || mode === 'death';
-  inventoryUI.hotbar.hidden = !['playing', 'ready', 'chat'].includes(mode);
+  hud.root.hidden = !session || mode === 'menu' || mode === 'death';
+  if (inventoryUI) inventoryUI.hotbar.hidden = !['playing', 'ready', 'chat'].includes(mode);
+  if (!session) {
+    hud.survival.hidden = true;
+    pumpkinMask.hidden = true;
+    document.body.classList.remove('underwater');
+  }
 }
 
 const hud = new GameplayHUD(document, profileStorage);
-const inventoryUI = new InventoryUI({ inventory: controller.inventory, document, window,
-  getGameMode: () => controller.gameMode,
-  onClose: () => chatUI.closeInventory(), onGameplayDrop: () => controller.requestSwing() });
-inventoryUI.preview = new InventoryPreview(document.getElementById('inventory-preview'), controller.inventory);
-const chatUI = new ChatUI({ document, window, controller, clearInput, requestCapture: captureMouse,
-  requestUnlock: () => { if (document.pointerLockElement === canvas) document.exitPointerLock(); },
-  onModeChange: renderInputMode, inventoryUI,
+const bindings = new KeyBindings(profileStorage);
+const skinSelectButton = document.getElementById('select-player-skin');
+const skinChoices = document.getElementById('player-skin-choices');
+const skinSelectionStatus = document.getElementById('skin-selection-status');
+
+function applySelectedSkin() {
+  const texture = skinPreference.texture;
+  applyPlayerSkin(playerModel,texture);
+  applyPlayerSkin(emptyHand.rig,texture);
+  if (inventoryPreview) applyPlayerSkin(inventoryPreview.model,texture);
+}
+function refreshSkinPreview() {
+  const previewCanvas = document.getElementById('skin-preview');
+  document.getElementById('skin-preview-name').textContent = skinPreference.name;
+  try {
+    skinPreview ??= new InventoryPreview(previewCanvas, new PlayerInventory());
+    applyPlayerSkin(skinPreview.model,skinPreference.texture);
+    setSkyLoss(0);
+    skinPreview.render();
+  } catch { previewCanvas.setAttribute('aria-label', '3D skin preview unavailable on this device'); }
+}
+skinSelectButton.addEventListener('click', () => {
+  const opening = skinChoices.hidden;
+  if (opening) skinChoices.replaceChildren(...skinPreference.choices.map(({ id,name }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'esc-button skin-choice';
+    button.dataset.skinChoice = id;
+    button.setAttribute('aria-pressed',String(id === skinPreference.selection));
+    const label = document.createElement('span');
+    label.textContent = name;
+    button.append(skinPortrait(document,skinPreference.pixelsFor(id)),label);
+    return button;
+  }));
+  skinChoices.hidden = !opening;
+  skinSelectButton.setAttribute('aria-expanded',String(opening));
+});
+skinChoices.addEventListener('click', event => {
+  const id = event.target.closest('button')?.dataset.skinChoice;
+  if (!id || !skinPreference.select(id)) return;
+  applySelectedSkin();
+  refreshSkinPreview();
+  for (const button of skinChoices.querySelectorAll('button')) {
+    button.setAttribute('aria-pressed',String(button.dataset.skinChoice === id));
+  }
+  skinSelectionStatus.textContent = 'Skin selected for this session.';
+  skinSelectionStatus.hidden = skinPreference.persisted;
+});
+const gameMenu = new GameMenu(document, window, null, bindings, clearInput, {
+  onTitle: showTitle, showSkin() {
+    skinChoices.hidden = true;
+    skinSelectButton.setAttribute('aria-expanded','false');
+    skinSelectionStatus.hidden = skinPreference.persisted !== false;
+    refreshSkinPreview();
+  },
+  openSkinEditor() {
+    try {
+      skinEditor ??= new SkinEditor(document,skinPreference,() => {
+        applySelectedSkin();
+        gameMenu.show('skins');
+      });
+      setSkyLoss(0);
+      skinEditor.open();
+    } catch {
+      document.getElementById('skin-editor-status').textContent = 'The 3D skin editor is unavailable on this device.';
+      document.getElementById('save-player-skin').disabled = true;
+    }
+  },
+  closeSkinEditor() { skinEditor?.close(); },
+});
+function unlockMouse() { if (document.pointerLockElement === canvas) document.exitPointerLock(); }
+const chatUI = new ChatUI({ document, window, controller: null, clearInput, requestCapture: captureMouse,
+  requestUnlock: unlockMouse, initialMode: 'title',
+  onModeChange: renderInputMode, gameMenu, bindings, onGameAction: runGameAction,
   onCameraCycle: () => { controller.reactions.clearHurt(); cameraMode = nextCameraMode(cameraMode); },
-  onHitboxToggle: () => { hitboxesVisible = !hitboxesVisible; }, storage: profileStorage });
-controller.onTeleport = () => {
-  breaking.cancel();
-  previousTime = null;
-  refreshWorldView();
-};
-controller.onDeath = () => chatUI.showDeath();
-controller.onRespawn = () => {
-  previousTime=null;
-  hud.updateVitals(controller,chatUI.mode);
-  refreshWorldView();
-};
+  onHitboxToggle: () => renderPreferences.setHitboxes(!renderPreferences.showHitboxes), storage: profileStorage });
+signEditor = new SignEditor(document,chatUI);
+companionPanel = new CompanionPanel(document,chatUI);
+const titleMenu = new TitleMenu(document, {
+  store: worldStore, onPlay: enterWorld, onSettings: () => chatUI.setMode('title-settings'),
+});
+
+function showTitle() {
+  impactAudio.listener = null;
+  music.setScene('title');
+  chatUI.setMode('title');
+  titleMenu.show('title');
+}
+
+function connectWorld() {
+  const getAim = () => ({ yaw:controller.limitBoatAim(yaw), pitch });
+  const canInteract = () => active && document.pointerLockElement === canvas && document.hasFocus() && !document.hidden;
+  const onEdit = (x, y, z) => chunks.invalidateBlock(x, z, true);
+  breaking = new BlockBreaking({ controller, world, getAim, canInteract, onBreak: onEdit });
+  placement = new BlockPlacement({ controller, world, getAim, canInteract, onPlace: onEdit,
+    onTalk: mob => companionPanel.open(mob), onUse: block => {
+    if (block.definition.interaction === 'sign') { signEditor.open(block); return true; }
+    if (block.definition.interaction === 'bed') {
+      if (trySleep(controller, block, message => chatUI.service.reply(message))) world.onSound?.('bed.use',block);
+      return true;
+    }
+    if (block.definition.interaction === 'furnace') { chatUI.openFurnace(world.furnaceAt(block.x, block.y, block.z)); return true; }
+    if (block.definition.interaction !== 'crafting.table') return false;
+    chatUI.openInventory(3);
+    return true;
+  } });
+  controller.getAim = getAim;
+  world.onCompanionMessage = (mob,text) => chatUI.service.deliver({
+    senderId:`companion:${mob.id}`,senderName:mob.definition.name,text,kind:'companion',
+  });
+  const motionAudio = new PlayerMotionAudio(world,impactAudio,controller.player);
+  world.onSound = (event,at,detail) => impactAudio.play(event,at,detail);
+  controller.onTick = player => {
+    motionAudio.tick(player,controller.sleeping,controller.totalSteps);
+    if (!active) return;
+    breaking.tick();
+    placement.tick();
+  };
+  controller.onTeleport = () => { motionAudio.reset(controller.player); breaking.cancel(); previousTime = null; refreshWorldView(); };
+  controller.onSleepChange = sleeping => chatUI.setSleeping(sleeping);
+  controller.onDeath = () => { impactAudio.play('player.death'); controller.leaveBed(); chatUI.showDeath(); };
+  controller.onRespawn = () => { motionAudio.reset(controller.player); previousTime = null; hud.updateVitals(controller, chatUI.mode); refreshWorldView(); };
+  const showDamage = controller.vitals.onDamage;
+  const damageCues = { fall:'fall', fire:'burn', burn:'burn', lava:'burn', drowning:'drown', cactus:'thorns', poison:'poison', starvation:'starve' };
+  controller.vitals.onDamage = event => {
+    showDamage?.(event);
+    if (!controller.vitals.dead) impactAudio.play(damageCues[event.source] ? 'player.hurt.' + damageCues[event.source] : 'player.hurt');
+  };
+  controller.melee.onImpact = ({ critical, target, weak, weapon }) => {
+    const detail = world.boats.entities.has(target) ? 'boat' : weapon ? 'weapon' : 'fist';
+    const event = detail === 'boat' ? 'melee.boat' : critical ? 'melee.critical' : weak ? 'melee.weak' : 'melee.hit';
+    impactAudio.play(event,target,detail);
+  };
+  controller.eating.onBite = kind => impactAudio.play('food.' + kind);
+  controller.drops.onPickup = () => impactAudio.play('item.pickup');
+  const particles = controller.particles;
+  world.onWorldEffect = (kind, at) => {
+    particles.burst(kind, at, kind === 'flame' ? 2 : 10);
+    if (kind === 'fizz') impactAudio.play('liquid.fizz',at);
+  };
+  world.onArrowTrail = at => particles.burst('critical', at, 1);
+  world.onThrowableImpact = (kind, at) => {
+    impactAudio.play('projectile.' + kind + '.hit',at);
+    if (kind === 'ender.pearl') particles.burst('portal', at, 10);
+    else particles.foodCrumbs(kind, at, { x:0, y:.2, z:0 }, 8);
+  };
+  world.onFuse = (at, kind) => impactAudio.play(kind === 'boomer' ? 'boomer.prime' : 'explosion.fuse',at);
+  world.onTntSmoke = at => particles.burst('smoke', at, 1);
+  world.onBlast = (at, power, blocks, kind) => {
+    impactAudio.play(kind === 'boomer' ? 'boomer.blast' : 'explosion.blast',at);
+    particles.explosion(at, blocks);
+  };
+}
+
+function enterWorld(next) {
+  if (!renderer) {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  }
+  canvas.hidden = false;
+  visualQuality = new AdaptiveVisualQuality();
+  renderMs = 0;
+  resizeRenderer();
+  inventoryPreview ??= new InventoryPreview(document.getElementById('inventory-preview'), next.controller.inventory);
+  applyPlayerSkin(inventoryPreview.model,skinPreference.texture);
+  session = next;
+  ({ world, controller } = next);
+  controller.developerMode = developerMode;
+  ({ yaw, pitch } = next.view ?? DEFAULT_WORLD_VIEW);
+  cameraMode = 0; enteredPlay = false; previousTime = null;
+  next.saves = new WorldSaveQueue(worldStore,next.record,() => captureWorld(next, { yaw, pitch }));
+  next.autosave = setInterval(() => saveSession({ automatic:true }),20000);
+  showSaveError('');
+  startNote.textContent = '';
+  hud.resetFrames();
+  controller.particles = new BlockParticles(world, { quality: visualQuality });
+  particleRenderer = new BlockParticleRenderer(scene);
+  chunks = new ChunkRenderer(world, scene);
+  applyRenderDistance();
+  inventoryUI = new InventoryUI({ inventory: controller.inventory, document, window,
+    getGameMode: () => controller.gameMode, getDeveloperMode: () => controller.developerMode,
+    onClose: () => chatUI.closeInventory(), onGameplayDrop: () => controller.requestSwing() });
+  inventoryPreview.inventory = controller.inventory;
+  inventoryUI.preview = inventoryPreview;
+  chatUI.attachWorld(controller, inventoryUI);
+  gameMenu.controller = controller;
+  connectWorld();
+  titleMenu.show(null);
+  music.setScene('world');
+  canvas.setAttribute('aria-label', next.name);
+  if (controller.vitals.dead) chatUI.showDeath();
+  else { chatUI.setMode('ready'); chatUI.resume(); }
+  renderer.setAnimationLoop(animate);
+}
+
+function leaveWorld() {
+  renderer.setAnimationLoop(null);
+  clearInterval(session.autosave);
+  showSaveError('');
+  active = false;
+  developerMode = controller.developerMode;
+  clearInput();
+  world.boats.clear();
+  boatRenderer.clear();
+  chatUI.attachWorld(null);
+  unlockMouse();
+  signEditor.hide();
+  inventoryUI.dispose();
+  inventoryPreview.inventory = null;
+  breaking.dispose();
+  chunks.dispose();
+  particleRenderer.dispose();
+  selection.visible = breakingIndicator.visible = false;
+  breakingIndicator.target = breakingIndicator.boxes = breakingIndicator.faces = null;
+  hitboxes.update([], 0, false);
+  droppedRenderer.update({ time: 0, piles: [] });
+  fallingRenderer.update({ entities: [] }, 0, camera);
+  primedTntRenderer.update({ primed: new Set() }, 0, camera);
+  mobRenderer.update({ active: [] }, 0, camera);
+  arrowRenderer.update({ entities: [] }, 0, camera);
+  for (const key of signText.entries.keys()) signText.remove(key);
+  renderer.renderLists.dispose();
+  cameraMode = 0;
+  gameMenu.controller = null;
+  session = world = controller = inventoryUI = chunks = particleRenderer = breaking = placement = null;
+  canvas.hidden = true;
+  showTitle();
+}
+
+function showSaveError(message) {
+  saveError.textContent = message;
+  saveRecovery.hidden = !message;
+  saveNotice.textContent = message ? 'World save failed. Open the Game Menu to retry or export a backup.' : '';
+  saveNotice.hidden = !message;
+}
+
+async function saveSession({ automatic = false, quit = false } = {}) {
+  const current = session;
+  if (!current || current.quitting || automatic && current.saves.pending) return;
+  if (quit) {
+    current.quitting = true;
+    quitButton.disabled = true;
+    quitButton.textContent = 'Saving?';
+    gameMenu.panel.inert = true;
+  }
+  try {
+    await current.saves.save();
+    if (session === current) {
+      showSaveError('');
+      if (quit) leaveWorld();
+    }
+  } catch (error) {
+    if (session === current) showSaveError(error?.name === 'WorldConflictError'
+      ? 'Another tab changed this slot. Export a backup of this session to keep your changes.'
+      : 'Could not save this world. Your last successful save is safe. Try again or export a backup.');
+  } finally {
+    if (quit) {
+      current.quitting = false;
+      gameMenu.panel.inert = false;
+      quitButton.disabled = false;
+      quitButton.textContent = 'Save & Quit';
+    }
+  }
+}
+
+quitButton.addEventListener('click', () => {
+  if (chatUI.mode === 'menu') saveSession({ quit:true });
+});
+document.getElementById('retry-world-save').addEventListener('click', () => saveSession());
+document.getElementById('export-world-backup').addEventListener('click', () => {
+  if (!session) return;
+  try { downloadWorld(document,captureWorld(session,{ yaw,pitch })); }
+  catch { showSaveError('Could not export this backup. Try again.'); }
+});
+
+document.getElementById('leave-bed').addEventListener('click', () => chatUI.leaveBed());
 document.getElementById('respawn').addEventListener('click', () => chatUI.respawn());
 
 async function captureMouse() {
-  if (chatUI.mode === 'chat' || chatUI.mode === 'inventory' || chatUI.mode === 'death') return false;
+  if (!session || session.quitting || !['ready', 'menu'].includes(chatUI.mode)) return false;
+  const current = session;
   if (isTextEntry(document.activeElement)) document.activeElement.blur();
   try {
     if (!canvas.requestPointerLock) throw new Error('Pointer lock unavailable');
     await canvas.requestPointerLock();
+    if (session !== current) { unlockMouse(); return false; }
+    startNote.textContent = '';
     if (document.pointerLockElement === canvas) chatUI.onPointerLockChange(true);
     return true;
   } catch {
+    if (session !== current) return false;
     startNote.textContent = 'Mouse capture was blocked. Click again, or open this page directly in a desktop browser.';
     if (chatUI.mode === 'ready') document.getElementById('resume-note').hidden = false;
     return false;
   }
 }
 startButton.addEventListener('click', captureMouse);
-canvas.addEventListener('click', () => { if (!active && chatUI.mode !== 'chat') captureMouse(); });
+canvas.addEventListener('click', () => { if (chatUI.mode === 'ready') captureMouse(); });
 canvas.addEventListener('wheel', event => {
   if (!active) return;
   event.preventDefault(); controller.inventory.select(controller.inventory.selected + Math.sign(event.deltaY));
@@ -165,36 +466,79 @@ document.addEventListener('pointerlockerror', () => {
 });
 document.addEventListener('mousemove', event => {
   if (!active) return;
-  yaw -= event.movementX * 0.002;
+  yaw = controller.limitBoatAim(yaw - event.movementX * 0.002);
   pitch = THREE.MathUtils.clamp(pitch - event.movementY * 0.002, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
 });
 function releaseMouse() {
   chatUI.pause();
 }
 window.addEventListener('blur', releaseMouse);
-document.addEventListener('visibilitychange', () => { previousTime=null; if (document.hidden) releaseMouse(); });
+document.addEventListener('visibilitychange', () => {
+  previousTime = null;
+  if (document.hidden) {
+    releaseMouse();
+    saveSession({ automatic:true });
+  }
+});
 function resizeRenderer() {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  if (!renderer) return;
+  const { clientWidth:width, clientHeight:height } = canvas;
+  if (!width || !height) return;
+  camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  emptyHand.camera.aspect = camera.aspect;
-  emptyHand.camera.updateProjectionMatrix();
-  renderer.setPixelRatio(renderPreferences.pixelRatio(window.devicePixelRatio));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  // Reserve the hotbar slot height plus its border, bottom offset and a gap.
+  sizeFirstPersonView(emptyHand,width,height,Math.min(38,.077*width)+27);
+  const preferred = renderPreferences.pixelRatio(window.devicePixelRatio);
+  renderer.setPixelRatio(visualQuality?.pixelRatio(preferred) ?? preferred);
+  renderer.setSize(width,height,false);
 }
 window.addEventListener('resize', resizeRenderer);
+new ResizeObserver(resizeRenderer).observe(canvas);
 
+function applyRenderDistance() {
+  const preferred=renderPreferences.appliedRenderDistance;
+  const {distance,fogNear,fogFar,cameraFar}=renderDistanceSettings(visualQuality.distance(preferred));
+  if (chunks.viewDistance===distance && camera.far===cameraFar) return;
+  chunks.viewDistance=distance;
+  scene.fog.near=fogNear;
+  scene.fog.far=fogFar;
+  camera.far=cameraFar;
+  camera.updateProjectionMatrix();
+}
 function animate(time) {
-  visualQuality.recordFrame(time, { active: gameSimulationRunning(chatUI.mode) && !document.hidden && document.hasFocus() });
+  if (!session) return;
+  const { x,y,z } = controller.player;
+  impactAudio.listener = { x,y:y+controller.eyeHeight,z,yaw };
+  const preferredRatio = renderPreferences.pixelRatio(window.devicePixelRatio);
+  const { processingMs:chunkMs, uploadBytes, drawCalls } = chunks.stats;
+  visualQuality.recordFrame(time, {
+    active: ['playing','ready'].includes(chatUI.mode) && !document.hidden && document.hasFocus(),
+    chunkMs, uploadBytes, drawCalls:drawCalls.opaque+drawCalls.cutout+drawCalls.blend, renderMs,
+    pixelRatio:preferredRatio, renderDistance:renderPreferences.appliedRenderDistance,
+  });
+  if (renderer.getPixelRatio()!==visualQuality.pixelRatio(preferredRatio)) resizeRenderer();
   const dt = previousTime === null ? 0 : (time - previousTime) / 1000;
   previousTime = time;
   if (gameSimulationRunning(chatUI.mode)) {
     controller.update(dt, { yaw, pitch, gameplayEnabled: active });
   }
+  if (chatUI.mode === 'companion' && time >= nextCompanionUpdate) {
+    companionPanel.update();
+    nextCompanionUpdate = time + 100;
+  }
+  applyRenderDistance();
   const position = refreshWorldView();
   chatUI.updateVisibility();
-  renderPlayerScene(renderer, scene, camera, emptyHand, cameraMode);
+  const renderStarted=performance.now();
+  renderPlayerScene(renderer, scene, camera, controller.sleeping || controller.vitals.dead ? null : emptyHand, cameraMode, sky.skyScene,
+    showScreenFlames ? screenFlames : null);
+  renderMs=performance.now()-renderStarted;
   if (inventoryUI.isOpen && !controller.inventory.furnace && (inventoryUI.creative.active
-    ? inventoryUI.creative.tab === 'inventory' : controller.inventory.crafting.size === 2)) inventoryUI.preview.render();
+    ? inventoryUI.creative.tab === 'inventory' : controller.inventory.crafting.size === 2)) {
+    setSkyLoss(0);
+    inventoryUI.preview.render();
+    setSkyLoss(sky.skyLoss);
+  }
   hud.renderedFrame(time, position);
   hud.updateVitals(controller,chatUI.mode);
 }
@@ -206,28 +550,66 @@ function refreshWorldView() {
   const visibleInventory = controller.deathEquipment ?? controller.inventory;
   updateCrosshair(crosshair, chatUI.mode, cameraMode);
   animatePlayerModel(playerModel, position, position.animation, cameraMode, visibleInventory);
-  syncEquipment(playerModel, visibleInventory);
+  syncEquipment(playerModel, visibleInventory, position.animation);
   updateEmptyHand(emptyHand, position.animation, visibleInventory);
-  updatePlayerCamera(camera, cameraMode, position, yaw, pitch, world);
+  const playerLight = { x: position.x, y: position.y + position.eyeHeight, z: position.z };
+  shadeEntity(playerModel, world, playerLight);
+  shadeEntity(emptyHand.scene, world, playerLight);
+  const bed = controller.sleeping;
+  if (bed) {
+    const [dx,,dz] = DIRECTIONS[bed.facing];
+    const center = { x:bed.x+.5-dx*.95, y:bed.y+.65, z:bed.z+.5-dz*.95 };
+    const bedYaw = Math.atan2(dx,dz);
+    playerModel.position.set(center.x,center.y,center.z);
+    playerModel.rotation.set(-Math.PI/2,bedYaw+Math.PI,0,'YXZ');
+    const eye = {x:bed.x+.5, y:bed.y+.57, z:bed.z+.5, eyeHeight:.22, size:position.size};
+    playerModel.visible = cameraMode !== 0;
+    updatePlayerCamera(camera,cameraMode,eye,bedYaw,-.23,world);
+  } else updatePlayerCamera(camera, cameraMode, position, controller.limitBoatAim(yaw, controller.accumulator / .05), pitch, world);
   applyCameraReaction(camera,emptyHand.camera,reaction,cameraMode,renderPreferences.damageTilt);
-  document.body.classList.toggle('underwater', world.fluids.submerged(camera.position));
-  const fov = baseFov * position.fovMultiplier;
+  const submerged=world.fluids.submerged(camera.position);
+  document.body.classList.toggle('underwater',submerged);
+  gameMenu.syncTime();
+  const fov = renderPreferences.fov * position.fovMultiplier;
   if (Math.abs(camera.fov - fov) > 1e-8) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
   }
+  sky.update(world.clock, camera);
+  if (world.fire.pending.size) {
+    const fire=flameFrame(controller.totalSteps);
+    getFaceMaterial('fire').map=getFaceTexture(fire);
+    updateTerrainFlame(fire);
+  }
   // Camera pose/FOV must be current before entity culling, including F5 changes.
   droppedRenderer.update(controller.drops, controller.accumulator / .05, camera, visualQuality);
   fallingRenderer.update(world.falling, controller.accumulator / .05, camera);
+  primedTntRenderer.update(world.explosions, controller.accumulator / .05, camera);
+  mobRenderer.update(world.mobs, controller.accumulator / .05, camera, visualQuality.settings.animationStep);
+  boatRenderer.update(world.boats, controller.accumulator / .05, camera, visualQuality.settings.animationStep);
+  signText.update(world,camera);
+  pumpkinMask.hidden=cameraMode!==0 || !world.playerWearsPumpkin() || controller.vitals.dead;
+  arrowRenderer.update(world.arrows,controller.accumulator/.05,camera);
+  const body = controller.player;
+  const burning = !controller.vitals.dead && showsFlames(world, body, playerBounds(body));
+  const tick = controller.totalSteps + controller.accumulator / MOVEMENT.fixedStep;
+  showScreenFlames = burning && cameraMode === 0;
+  playerFlames.root.visible = burning && cameraMode !== 0;
+  if (showScreenFlames) screenFlames.update(tick, camera.aspect);
+  if (playerFlames.root.visible) {
+    const height = body.crouching ? MOVEMENT.crouchHeight : MOVEMENT.playerHeight;
+    const feet = controller.sleeping ? playerModel.position : position;
+    playerFlames.update(feet, 2 * PLAYER_HALF_WIDTH * body.size, height * body.size, camera.position, tick);
+  }
   particleRenderer.update(controller.particles, controller.accumulator / .05, camera);
-  chunks.update(camera);
+  chunks.update(camera,position,{workScale:visualQuality.chunkWorkScale});
   const target = active ? targetBlock() : null;
   selection.update(target, world);
   breakingIndicator.update(breaking, target, world, camera);
-  if(hitboxesVisible)hitboxes.update([{ id: chatUI.profile.player.id, ...position, local: true }, ...controller.drops.piles.map(p => ({
+  if (renderPreferences.showHitboxes) hitboxes.update([{ id: chatUI.profile.player.id, ...position, local: true }, ...controller.drops.piles.map(p => ({
     id: `drop:${p.id}`, bounds: { min: { x: p.x - .125, y: p.y, z: p.z - .125 }, max: { x: p.x + .125, y: p.y + .25, z: p.z + .125 } },
-  }))], cameraMode, hitboxesVisible);
+  })), ...mobRenderer.hitboxEntries(), ...boatRenderer.hitboxEntries()], cameraMode, true);
   else if(hitboxes.group.visible)hitboxes.update([],cameraMode,false);
   return position;
 }
-renderer.setAnimationLoop(animate);
+showTitle();

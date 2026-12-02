@@ -1,0 +1,47 @@
+#intro .esc-panel:has([data-menu-view="skin-editor"]:not([hidden])) { width: min(100%, 536px); }
+.skin-choices:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(90px,1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.skin-choice.esc-button {
+  min-width: 0;
+  min-height: 70px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  padding: 5px;
+  text-align: center;
+  line-height: 1.15;
+}
+.skin-choice canvas { width: 32px; height: 32px; image-rendering: pixelated; }
+.skin-choice[aria-pressed="true"] { outline: 2px solid var(--bbb-text, #e6eddb); outline-offset: -3px; }
+.skin-choice:focus-visible { outline-offset: 1px; }
+.skin-editor-layout { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 12px; }
+.skin-editor-view { min-width: 0; }
+#skin-editor-preview {
+  width: 100%;
+  aspect-ratio: 246 / 272;
+  display: block;
+  background: radial-gradient(ellipse, #34473c, #162820 80%);
+  box-shadow: inset 0 0 0 1px #819584;
+  cursor: crosshair;
+  touch-action: none;
+}
+#skin-editor-preview[data-tool="rotate"] { cursor: grab; }
+#skin-editor-preview[data-tool="rotate"]:active { cursor: grabbing; }
+.skin-editor-hint { margin: 6px 0 0; color: var(--bbb-muted); font-size: 12px; }
+.skin-color { margin-bottom: 5px; }
+.skin-color input { width: 42px; height: 32px; background: #142922; border: 1px solid #819584; padding: 2px; cursor: pointer; }
+.skin-editor-controls .esc-button { min-width: 0; min-height: 34px; padding: 2px 4px; font-size: 13px; }
+.skin-visibility { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; min-width: 0; margin: 8px 0; padding: 6px; border: 1px solid #819584; }
+.skin-visibility legend, .skin-visibility label { font-size: 12px; }
+.skin-visibility label { display: flex; gap: 4px; align-items: center; }
+.skin-visibility input { margin: 0; flex: 0 0 auto; }
+#skin-mirror-directions { margin-top: 5px; }
+@media (max-width: 425px) {
+  .skin-editor-layout { grid-template-columns: minmax(0,1fr); }
+  #skin-editor-preview { width: min(100%, 224px); margin-inline: auto; }
+}

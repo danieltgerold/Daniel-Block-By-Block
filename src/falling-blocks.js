@@ -46,6 +46,7 @@ export class FallingBlocks {
     const players = this.world.getPlayers?.() ?? [];
     if (!this.world.canPlaceBlock(x,y,z,players,e.id,e.state) || this.world.hasSolidInBox(min,max)) { this.drop(e); return; }
     if (!this.world.setBlock(x,y,z,e.id,e.state)) this.drop(e);
+    else this.world.onSound?.('block.land',e,e.id);
   }
   save() { return { time: this.time, serial: this.serial, pending: [...this.pending.values()].map(p=>({...p})),
     entities: this.entities.map(e=>({...e,state:{...e.state},previous:{...e.previous}})) }; }

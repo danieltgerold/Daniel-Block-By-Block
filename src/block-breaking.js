@@ -19,6 +19,8 @@ export class BlockBreaking {
   clearProgress() { this.target = null; this.progress = 0; this.hit = null; this.hitTicks = 0; this.heldKey=null; }
   press() {
     if (!this.canInteract()) return false;
+    const { yaw, pitch } = this.getAim();
+    if (this.controller.melee?.press(yaw, pitch)) return true;
     this.controller.setMining(true); this.controller.requestSwing();
     if (this.controller.gameMode === 'creative') { this.creativeRepeat = 3; return this.instant(); }
     return true;
@@ -36,7 +38,7 @@ export class BlockBreaking {
     if (this.cooldown > 0) { this.cooldown--; this.clearProgress(); return false; }
     const aim = this.getAim(), hit = this.controller.targetBlock(this.controller.player, aim.yaw, aim.pitch);
     const block = hit && this.world.blockAt(hit.x, hit.y, hit.z);
-    if (!block?.definition.solid || block.definition.unbreakable) { this.clearProgress(); return false; }
+    if (!(block?.definition.solid || block?.definition.selectable) || block.definition.unbreakable) { this.clearProgress(); return false; }
     const heldKey=`${this.controller.inventory.selected}:${stackKey(this.controller.inventory.mainHand)}`;
     if (!sameBreakingTarget(block, this.target)||heldKey!==this.heldKey) {
       this.clearProgress(); this.target = block;this.heldKey=heldKey;
@@ -44,7 +46,10 @@ export class BlockBreaking {
     this.hit = hit;
     const eye = this.controller.interactionRay(this.controller.player, aim.yaw, aim.pitch).origin;
     this.progress = Math.min(1, this.progress + breakingRate(block, this.controller, eye));
-    if (++this.hitTicks % 4 === 0) this.controller.particles?.hitBlock?.(block, hit);
+    if (++this.hitTicks % 4 === 0) {
+      this.controller.particles?.hitBlock?.(block, hit);
+      if (this.progress < 1 - 1e-9) this.world.onSound?.('block.hit',block,block.id);
+    }
     if (this.progress < 1 - 1e-9) return false;
     const broke = breakTargetBlock({ controller: this.controller, world: this.world, ...aim, hit, onBreak: this.onBreak });
     this.clearProgress(); if (broke && block.definition.hardness > 0) this.cooldown = 6;

@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPlayer, stepPlayer, DEFAULT_WALK_SPEED } from '../../src/movement.js';
 import { BLOCK_REACH, VoxelWorld } from '../../src/voxel-world.js';
 import { jumpVelocityForHeight } from '../../src/player-settings.js';
@@ -14,8 +14,9 @@ import { formatBool, formatNumber } from './format.mjs';
 import { generateCurrent } from './current-fixtures.mjs';
 import { generateShapes } from './shapes.mjs';
 import { generateWorld } from './world.mjs';
+import { generateTerrain } from './terrain.mjs';
 
-const DEFAULT_OUT = new URL('../../tests/golden/', import.meta.url).pathname;
+const DEFAULT_OUT = fileURLToPath(new URL('../../tests/golden/', import.meta.url));
 
 const EXPECTED_HEADER = 'x,y,z,vx,vy,vz,fovMultiplier,speed,grounded,sprinting,jumpCount,jumpCooldown';
 const INPUT_HEADER = 'forward,right,jump,sprint,yaw,walkSpeedScale,jumpVelocity,size';
@@ -178,6 +179,7 @@ export function generate(outDir = DEFAULT_OUT) {
   generateCurrent(outDir);
   generateShapes(outDir);
   generateWorld(outDir);
+  generateTerrain(outDir);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) generate(process.argv[2] ?? DEFAULT_OUT);

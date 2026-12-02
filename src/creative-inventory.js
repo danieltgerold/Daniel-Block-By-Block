@@ -1,33 +1,17 @@
-import { ITEMS, HOTBAR, MAIN, OFFHAND } from './inventory.js';
+import { ITEMS, HOTBAR, MAIN, OFFHAND, itemRegistryVersion } from './inventory.js';
+import { buildCreativeCatalog } from './creative-categories.js';
 
-export const CREATIVE_CATEGORIES = [
-  ['building', 'Building'], ['nature', 'Nature'], ['functional', 'Functional'], ['materials', 'Materials'],
-];
-// Explicit kind/material metadata wins; conventional <material>.<kind> IDs
-// supply useful defaults. Unknown kinds/items remain visible after known ones.
-export const CREATIVE_KIND_ORDER = ['bedrock', 'stone', 'cobblestone', 'dirt', 'grass.block', 'sand', 'gravel',
-  'planks', 'log', 'slab', 'stairs', 'wall', 'fence', 'door', 'leaves', 'glass', 'ore', 'storage', 'crafting.table', 'furnace', 'stick', 'mineral', 'pickaxe', 'axe', 'shovel', 'hoe', 'sword', 'shears'];
-export const CREATIVE_MATERIAL_ORDER = ['oak', 'pine'];
-export function creativeOrder(item) {
-  const parts = item.id.split('.');
-  const kind = item.creativeKind ?? (parts.length > 1 && !CREATIVE_KIND_ORDER.includes(item.id) ? parts.slice(1).join('.') : item.id);
-  const material = item.creativeMaterial ?? (kind !== item.id ? parts[0] : '');
-  return { kind, material };
-}
-function compareItems(a, b) {
-  const x = creativeOrder(a), y = creativeOrder(b);
-  const rank = (list, value) => { const index = list.indexOf(value); return index < 0 ? list.length : index; };
-  const compareText = (s, t) => s.localeCompare(t, 'en', { numeric: true, sensitivity: 'base' });
-  return rank(CREATIVE_KIND_ORDER, x.kind) - rank(CREATIVE_KIND_ORDER, y.kind) || compareText(x.kind, y.kind)
-    || rank(CREATIVE_MATERIAL_ORDER, x.material) - rank(CREATIVE_MATERIAL_ORDER, y.material)
-    || compareText(x.material, y.material) || compareText(a.name ?? a.id, b.name ?? b.id) || compareText(a.id, b.id);
-}
-export function creativeCategory(item) {
-  if (item.creativeCategory) return item.creativeCategory;
-  if (!item.block) return 'materials';
-  if (['crafting.table', 'furnace'].includes(item.id)) return 'functional';
-  if (item.tags?.includes('leaves') || item.tags?.includes('wood.logs') || ['dirt', 'grass.block', 'sand', 'gravel'].includes(item.id)) return 'nature';
-  return 'building';
+export { CREATIVE_CATEGORIES } from './creative-categories.js';
+
+let registrySize = -1, registryVersion = -1;
+let catalog;
+function currentCatalog() {
+  if (registrySize !== ITEMS.size || registryVersion !== itemRegistryVersion) {
+    catalog = buildCreativeCatalog(ITEMS.values());
+    registrySize = ITEMS.size;
+    registryVersion = itemRegistryVersion;
+  }
+  return catalog;
 }
 
 // Catalog templates never own real stacks. All creative-only mutations are
@@ -36,25 +20,26 @@ export class CreativeInventory {
   constructor(inventory, enabled) { this.inventory = inventory; this.enabled = enabled; }
   items(category = 'search', query = '') {
     const term = query.trim().toLowerCase();
-    return [...ITEMS.values()].filter(item => item.creativeVisible !== false
-      && (category === 'search' || creativeCategory(item) === category)
-      && (!term || `${item.name} ${item.id}`.toLowerCase().includes(term))).sort(compareItems);
+    const items = currentCatalog().lists.get(category) ?? [];
+    return term ? items.filter(item => `${item.name} ${item.id}`.toLowerCase().includes(term)) : items;
   }
+  categoryLabels(id) { return currentCatalog().labels.get(id) ?? []; }
   click(id, button = 0, shift = false) {
-    if (!this.enabled() || !ITEMS.has(id)) return false;
+    if (!this.enabled() || !currentCatalog().labels.has(id) || ![0, 1, 2].includes(button)) return false;
     const inv = this.inventory, cap = ITEMS.get(id).maxStack, cursor = inv.cursor;
-    if (button === 1 || !cursor) inv.cursor = { id, count: button === 1 || shift ? cap : 1 };
-    else if (cursor.id === id && (button === 0 || shift)) cursor.count = shift ? cap : Math.min(cap, cursor.count + 1);
+    if (button === 1 && cursor) return false;
+    if (!cursor) inv.cursor = { id, count: button === 1 || button === 0 && shift ? cap : 1 };
     else if (button === 2) { if (--cursor.count === 0) inv.cursor = null; }
+    else if (cursor.id === id) cursor.count = shift ? cap : Math.min(cap, cursor.count + 1);
     else inv.cursor = null;
     inv.changed(); return true;
   }
   hotbar(id, index) {
-    if (!this.enabled() || !ITEMS.has(id) || !HOTBAR.includes(index)) return false;
+    if (!this.enabled() || !currentCatalog().labels.has(id) || !HOTBAR.includes(index)) return false;
     this.inventory.slots[index] = { id, count: ITEMS.get(id).maxStack }; this.inventory.changed(); return true;
   }
   drop(id, whole = false) {
-    if (!this.enabled() || !ITEMS.has(id)) return false;
+    if (!this.enabled() || !currentCatalog().labels.has(id)) return false;
     this.inventory.onDrop({ id, count: whole ? ITEMS.get(id).maxStack : 1 }); return true;
   }
   clone(index) {

@@ -1,31 +1,63 @@
 import { ITEMS, MAIN, HOTBAR, ARMOR, OFFHAND, CRAFT_START, CRAFT_OUTPUT, FURNACE_INPUT, FURNACE_FUEL, FURNACE_OUTPUT } from './inventory.js';
+import { BLOCK_TYPES } from './block-types.js';
+import { miningSpeedMultiplier } from './breaking-properties.js';
+import { remainingDurability, stackKey, usableDurability } from './stack-data.js';
+import { textureIcon } from './block-icons.js';
 import { RecipeBookUI } from './recipe-book-ui.js';
 import { CreativeInventoryUI } from './creative-inventory-ui.js';
 
+export function itemTooltipLines(stack, developerMode = false) {
+  const item = ITEMS.get(stack.id);
+  if (!item) return [];
+  const lines = [item.name];
+  if (item.tool) {
+    lines.push(`Attack Damage ${item.attack.damage}`);
+    const effective = [...BLOCK_TYPES.values()].filter(block => miningSpeedMultiplier(block, item) > 1);
+    if (effective.length) {
+      const speed = miningSpeedMultiplier(effective[0], item);
+      const category = effective.every(block => block.tags.includes('leaves')) ? 'leaves' : 'effective blocks';
+      lines.push(`Mining Speed ×${speed} on ${category}`);
+    }
+  }
+  if (item.armor?.gearSlot) {
+    lines.push('Defense ' + item.armor.defense);
+    if (item.armor.toughness) lines.push('Toughness ' + item.armor.toughness);
+  }
+  if (developerMode && item.durability && (item.armor || stack.damage > 0)) {
+    lines.push(`Durability ${remainingDurability(item, stack)}/${usableDurability(item)}`);
+  }
+  return lines;
+}
+
 export function drawStack(document, element, stack, extra = 0) {
-  const signature = stack ? `${stack.id}:${stack.count + extra}:${stack.damage??0}` : '';
+  const signature = stack ? `${stackKey(stack)}:${stack.count + extra}` : '';
   if (element.dataset.stack === signature) return;
   element.dataset.stack = signature;
+  if (stack) element.dataset.itemId = stack.id;
+  else delete element.dataset.itemId;
   element.replaceChildren();
   element.title = ''; // Names use the immediate in-game tooltip, not the browser delay.
   if (!stack) return;
   const item = ITEMS.get(stack.id);
   const icon = document.createElement(item.icon ? 'img' : 'span');
   icon.className = 'item-icon'; icon.setAttribute('aria-hidden', 'true');
-  if (item.icon) { icon.src = item.icon; icon.alt = ''; icon.draggable = false; }
+  if (item.icon) {
+    icon.src = stack.color && item.armor?.material === 'leather' ? textureIcon(item.texture, stack.color) : item.icon;
+    icon.alt = ''; icon.draggable = false;
+  }
   icon.style.setProperty('--item-color', ITEMS.get(stack.id).color ?? '#d9dfcd');
   const count = document.createElement('span'); count.className = 'stack-count';
   count.textContent = stack.count + extra === 1 ? '' : String(stack.count + extra);
   element.append(icon, count);
   if(item.durability && stack.damage>0) {
-    const ratio=Math.max(0,(item.durability+1-stack.damage)/(item.durability+1)),bar=document.createElement('span'),fill=document.createElement('span');
+    const ratio=Math.max(0,remainingDurability(item, stack) / usableDurability(item)),bar=document.createElement('span'),fill=document.createElement('span');
     bar.className='durability-bar';fill.style.width=`${ratio*100}%`;fill.style.backgroundColor=`hsl(${ratio*120} 75% 48%)`;bar.append(fill);element.append(bar);
   }
 }
 
 export class InventoryUI {
-  constructor({ inventory, document, window, onClose = () => {}, onGameplayDrop = () => {}, getGameMode = () => 'survival' }) {
-    Object.assign(this, { inventory, document, window, onClose, onGameplayDrop, getGameMode });
+  constructor({ inventory, document, window, onClose = () => {}, onGameplayDrop = () => {}, getGameMode = () => 'survival', getDeveloperMode = () => false }) {
+    Object.assign(this, { inventory, document, window, onClose, onGameplayDrop, getGameMode, getDeveloperMode });
     this.root = document.getElementById('inventory-screen');
     this.panel = document.getElementById('inventory-panel');
     this.cursorView = document.getElementById('cursor-stack');
@@ -45,6 +77,8 @@ export class InventoryUI {
       makeSlot(document.getElementById('inventory-hotbar'), i, `Hotbar ${n + 1}`, this.slotViews);
       makeSlot(this.hotbar, i, `Hotbar ${n + 1}`, this.hudViews);
     });
+    makeSlot(this.hotbar, OFFHAND, 'Offhand', this.hudViews);
+    this.hudViews.get(OFFHAND).classList.add('hud-offhand');
     ARMOR.forEach((name, n) => makeSlot(document.getElementById('inventory-armor'), 36 + n, name, this.slotViews));
     makeSlot(document.getElementById('inventory-offhand'), OFFHAND, 'Offhand', this.slotViews);
     for (let i = 0; i < 9; i++) makeSlot(document.getElementById('crafting-grid'), CRAFT_START + i, `Crafting input ${i + 1}`, this.slotViews);
@@ -60,10 +94,11 @@ export class InventoryUI {
       const slot = e.target.closest?.('[data-slot]');
       this.hovered = slot ? Number(slot.dataset.slot) : null;
       this.creative.hover(e.target);
+      this.hoveredRecipe = e.target.closest?.('.recipe-entry');
       this.pointer = { x: e.clientX, y: e.clientY }; this.updateTooltip();
       if (this.gesture && slot) this.visit(this.hovered);
     });
-    listen(this.root, 'mouseleave', () => { this.hovered = null; this.creative.hovered = null; this.updateTooltip(); });
+    listen(this.root, 'mouseleave', () => { this.hovered = null; this.creative.hover(null); this.hoveredRecipe = null; this.updateTooltip(); });
     listen(window, 'mousemove', e => {
       if (!this.isOpen) return;
       this.cursorView.style.left = `${e.clientX}px`; this.cursorView.style.top = `${e.clientY}px`;
@@ -104,7 +139,7 @@ export class InventoryUI {
   close() {
     this.creative.reset(); this.creativeOpen = false;
     this.furnaceUnsubscribe?.(); this.furnaceUnsubscribe = null; this.book.furnaceInventory = null;
-    this.gesture = null; this.hovered = null; this.lastClick = null;
+    this.gesture = null; this.hovered = null; this.hoveredRecipe = null; this.lastClick = null;
     this.inventory.close(); this.isOpen = false; this.root.hidden = true;
     this.document.activeElement?.blur();
     this.cursorView.hidden = true; this.preview?.reset();
@@ -119,13 +154,29 @@ export class InventoryUI {
     this.book.reset(); this.render();
   }
   updateTooltip() {
-    const stack = this.creative.catalog && this.creative.hovered ? { id: this.creative.hovered } : this.hovered === null ? null : this.stackAt(this.hovered);
+    const recipeId = !this.book.root.hidden && !this.hoveredRecipe?.hidden
+      ? this.hoveredRecipe?.querySelector('.recipe-icon')?.dataset.itemId : null;
+    const stack = this.creative.catalog && this.creative.hovered ? { id: this.creative.hovered }
+      : this.hovered !== null ? this.stackAt(this.hovered) : recipeId ? { id: recipeId } : null;
     this.tooltip.hidden = !this.isOpen || !stack;
     if (this.tooltip.hidden) return;
-    this.tooltip.textContent = ITEMS.get(stack.id).name;
-    const width = this.tooltip.offsetWidth || this.tooltip.textContent.length * 7 + 16;
-    this.tooltip.style.left = `${Math.max(8, Math.min(this.pointer.x + 14, this.window.innerWidth - width - 8))}px`;
-    this.tooltip.style.top = `${Math.max(8, this.pointer.y - 30)}px`;
+    const developer = this.getDeveloperMode();
+    const groups = this.creative.catalog && this.creative.tab === 'search' && this.creative.hovered
+      ? this.creative.model.categoryLabels(stack.id).join(' ? ') : '';
+    const key = `${stack.id}:${stack.damage ?? 0}:${developer}:${groups}`;
+    if (this.tooltip.dataset.item !== key) {
+      const lines = itemTooltipLines(stack, developer);
+      if (groups) lines.push(groups);
+      this.tooltip.textContent = lines.join('\n');
+      this.tooltip.dataset.item = key;
+      this.tooltipLines = lines;
+    }
+    const width = this.tooltip.offsetWidth || Math.max(...this.tooltipLines.map(line => line.length)) * 7 + 16;
+    const height = this.tooltip.offsetHeight || this.tooltipLines.length * 18 + 12;
+    const maxX = this.window.innerWidth - width - 8, maxY = this.window.innerHeight - height - 8;
+    const top = this.pointer.y - height - 10 >= 8 ? this.pointer.y - height - 10 : this.pointer.y + 16;
+    this.tooltip.style.left = `${Math.max(8, Math.min(this.pointer.x + 14, maxX))}px`;
+    this.tooltip.style.top = `${Math.max(8, Math.min(top, maxY))}px`;
   }
   mouseDown(event) {
     if (!this.isOpen) return;
@@ -174,6 +225,7 @@ export class InventoryUI {
     if (!this.gesture.indices.has(index)) { this.gesture.indices.add(index); this.render(); }
   }
   handleKey(event) {
+    if (this.document.activeElement === this.creative.search) return;
     if (this.creative.handleKey(event)) return;
     const i = this.hovered;
     if (i === null || event.repeat) return;
@@ -219,6 +271,7 @@ export class InventoryUI {
     }
     for (const [index, button] of this.hudViews) {
       drawStack(this.document, button, this.inventory.slots[index]);
+      if (index === OFFHAND) button.classList.toggle('occupied', Boolean(this.inventory.offhand));
       button.classList.toggle('selected-slot', index === this.inventory.selected);
     }
     const remaining = this.inventory.cursor ? this.inventory.cursor.count - (cloneDrag ? 0 : [...plan.values()].reduce((a, b) => a + b, 0)) : 0;
@@ -236,5 +289,22 @@ export class InventoryUI {
     this.document.getElementById('furnace-progress').value = entity ? entity.cookTime / (entity.recipe?.ticks ?? 200) : 0;
   }
   stackAt(index) { return index === CRAFT_OUTPUT ? this.inventory.crafting.output : this.inventory.slots[index]; }
-  dispose() { this.furnaceUnsubscribe?.(); this.unsubscribe(); this.book.dispose(); this.creative.dispose(); for (const remove of this.removers) remove(); }
+  dispose() {
+    if (this.isOpen) this.close();
+    this.furnaceUnsubscribe?.();
+    this.unsubscribe();
+    this.book.dispose();
+    this.creative.dispose();
+    for (const remove of this.removers) remove();
+    for (const slot of [...this.slotViews.values(), ...this.hudViews.values()]) {
+      if (slot !== this.output) slot.remove();
+    }
+    this.output.replaceChildren();
+    delete this.output.dataset.stack;
+    delete this.output.dataset.itemId;
+    this.cursorView.replaceChildren();
+    delete this.cursorView.dataset.stack;
+    delete this.tooltip.dataset.item;
+    this.panel.classList.remove('book-open');
+  }
 }

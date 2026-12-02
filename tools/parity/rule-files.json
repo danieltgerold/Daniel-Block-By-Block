@@ -4,6 +4,7 @@
     { "js": "src/movement.js", "java": "core/src/main/java/blockbyblock/core/entity/Movement.java", "covers": "stepPlayer physics, crouch, sprint, jump" },
     { "js": "src/player-settings.js", "java": "core/src/main/java/blockbyblock/core/entity/Movement.java", "covers": "speed/size scale inputs; jumpVelocityForHeight stays JS (it uses Math.log) and is passed in as an input" },
     { "js": "src/voxel-world.js", "java": "core/src/main/java/blockbyblock/core/world/", "covers": "terrain edits, box queries, support, movePlayer, raycast" },
+    { "js": "src/generated-terrain.js", "java": "core/src/main/java/blockbyblock/core/world/GeneratedTerrain.java", "covers": "seed hash, heightmap, biomes, coastlines, feature anchors, ore clusters" },
     { "js": "src/fluid-system.js", "java": "core/src/main/java/blockbyblock/core/world/WorldFluids.java", "covers": "water flow" },
     { "js": "src/block-shapes.js", "java": "core/src/main/java/blockbyblock/core/world/shape/BlockGeometry.java", "covers": "collision and selection boxes" },
     { "js": "src/block-types.js", "java": "core/src/main/java/blockbyblock/core/world/shape/GeneratedBlocks.java", "covers": "block registry; `npm run golden` regenerates the Java table, no hand port" },

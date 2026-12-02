@@ -29,15 +29,17 @@ public final class BlockState {
             throw new IllegalArgumentException("State fields must not be null");
         Shape shape = definition.shape;
         if (shape == Shape.SLAB) requireOneOf(type, "bottom", "top", "double");
+        else if (shape == Shape.COCOA) requireOneOf(type, "", "0", "1", "2");
         else requireEmpty(type);
-        if (shape == Shape.STAIRS || shape == Shape.DOOR)
+        if (shape == Shape.STAIRS || shape == Shape.DOOR || shape == Shape.COCOA || shape == Shape.VINE)
             requireOneOf(facing, "north", "east", "south", "west");
         else requireEmpty(facing);
         if (shape == Shape.STAIRS) {
             requireOneOf(half, "bottom", "top");
             requireOneOf(stairShape, "straight", "inner-left", "inner-right", "outer-left", "outer-right");
         } else {
-            requireEmpty(half);
+            if (shape == Shape.PLANT && definition.id.equals("tall.grass")) requireOneOf(half,"lower","upper");
+            else requireEmpty(half);
             requireEmpty(stairShape);
         }
         if (shape == Shape.DOOR) requireOneOf(hinge, "left", "right");

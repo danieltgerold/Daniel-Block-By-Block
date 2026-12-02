@@ -11,9 +11,14 @@ public final class WorldBlock {
     public final BlockDefinition definition;
     public final BlockState state;
     public final int level;
-    public final boolean falling;
+    public final boolean falling, generatedWater;
 
     WorldBlock(double x, double y, double z, String id, BlockState state, int level, boolean falling) {
+        this(x,y,z,id,state,level,falling,false);
+    }
+
+    WorldBlock(double x, double y, double z, String id, BlockState state, int level, boolean falling, boolean generatedWater) {
+        this.generatedWater=generatedWater;
         this.x = x; this.y = y; this.z = z; this.id = id;
         this.definition = id == null ? null : BlockDefinition.forId(id);
         this.state = state; this.level = level; this.falling = falling;

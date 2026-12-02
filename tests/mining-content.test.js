@@ -99,8 +99,9 @@ test('tool damage survives cursor/right-click/drag/shift/offhand, never stacks, 
 });
 
 test('hoe creates shape-correct farmland, hydration/drying use world updates, recipes smelt for 200 ticks and coal burns 1600',t=>{
-  const w=new VoxelWorld({depth:3}),c=new MovementController(w);c.teleport({x:.5,y:0,z:.5});c.inventory.slots[0]=stack('wood.hoe');const place=new BlockPlacement({controller:c,world:w,getAim:()=>({yaw:0,pitch:-Math.PI/2}),canInteract:()=>true});assert.equal(place.attempt(),true);assert.equal(w.blockIdAt(0,-1,0),'farmland');assert.equal(c.inventory.mainHand.damage,1);near(w.boxesFor(w.blockAt(0,-1,0))[0].max.y,-1/16);
-  w.setBlock(1,-1,0,'water');w.step(1);assert.equal(w.blockStateAt(0,-1,0).moisture,7);assert.equal(blockFaceTexture('farmland',1,1,w.blockStateAt(0,-1,0)),'farmland.wet');w.setBlock(1,-1,0,'dirt');w.step(38);assert.equal(w.blockIdAt(0,-1,0),'dirt');
+  const w=new VoxelWorld({depth:3}),c=new MovementController(w);c.teleport({x:.5,y:0,z:.5});c.inventory.insert('wood.hoe',1,[0]);const place=new BlockPlacement({controller:c,world:w,getAim:()=>({yaw:0,pitch:-Math.PI/2}),canInteract:()=>true});assert.equal(place.attempt(),true);assert.equal(w.blockIdAt(0,-1,0),'farmland');assert.equal(c.inventory.mainHand.damage,1);near(w.boxesFor(w.blockAt(0,-1,0))[0].max.y,-1/16);
+  w.random = () => 240 / 4096; // Sample (0,-1,0) in its 16? section.
+  w.setBlock(1,-1,0,'water');w.step(.05);assert.equal(w.blockStateAt(0,-1,0).moisture,7);assert.equal(blockFaceTexture('farmland',1,1,w.blockStateAt(0,-1,0)),'farmland.wet');w.setBlock(1,-1,0,'dirt');w.step(.15);assert.equal(w.blockIdAt(0,-1,0),'dirt');
   assert.equal(FUELS.get('coal'),1600);
   for(const input of ['iron.ore','gold.ore','cobblestone','stone.bricks','sand','raw.porkchop']){const f=new FurnaceEntity({slots:[stack(input),stack('coal'),null]});for(let i=0;i<199;i++)f.tick();assert.equal(f.slots[2],null);f.tick();assert.equal(f.slots[2].id,SMELTING.get(input).output);assert.equal(f.burnTime,1401);}
   const window=new Window({settings:{disableJavaScriptEvaluation:true,disableJavaScriptFileLoading:true,disableCSSFileLoading:true}}),document=window.document;document.write(readFileSync(new URL('../index.html',import.meta.url),'utf8'));const ui=new InventoryUI({inventory:c.inventory,document,window});t.after(()=>{ui.dispose();window.happyDOM.abort();window.close();});

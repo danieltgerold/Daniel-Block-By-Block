@@ -1,0 +1,87 @@
+/* Original Block By Block escape menu surfaces. Layout and game logic live in the app. */
+.bbb-esc {
+  --bbb-panel: url("./panel.png");
+  --bbb-button: url("./button.png");
+  --bbb-button-hover: url("./button-hover.png");
+  --bbb-button-pressed: url("./button-pressed.png");
+  --bbb-accent: url("./button-accent.png");
+  --bbb-accent-hover: url("./button-accent-hover.png");
+  --bbb-track: url("./slider-track.png");
+  --bbb-thumb: url("./slider-thumb.png");
+  --bbb-text: #fcfaf1;
+  --bbb-muted: #c6d5c5;
+  --bbb-focus: #f0ce77;
+  color: var(--bbb-text);
+  image-rendering: pixelated;
+}
+
+.bbb-esc .esc-panel,
+.bbb-esc .esc-button {
+  border: 4px solid transparent;
+  border-image-slice: 4 fill;
+  border-image-repeat: round;
+}
+
+.bbb-esc .esc-panel {
+  background: #23382e padding-box;
+  border-image-source: var(--bbb-panel);
+  box-shadow: 0 8px 30px #0c181899;
+}
+
+.bbb-esc .esc-button {
+  min-height: 44px;
+  padding: 6px 10px;
+  background: #405849 padding-box;
+  border-image-source: var(--bbb-button);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bbb-esc .esc-button:hover { border-image-source: var(--bbb-button-hover); }
+.bbb-esc .esc-button:is(.is-primary, [aria-pressed="true"]) { border-image-source: var(--bbb-accent); }
+.bbb-esc .esc-button:is(.is-primary, [aria-pressed="true"]):hover:not(:active) { border-image-source: var(--bbb-accent-hover); }
+.bbb-esc .esc-button:active { border-image-source: var(--bbb-button-pressed); }
+.bbb-esc .esc-button:disabled { opacity: .55; cursor: default; }
+.bbb-esc :is(button, input, select, a):focus-visible {
+  outline: 2px solid var(--bbb-focus);
+  outline-offset: 3px;
+}
+
+.bbb-esc input.esc-range {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bbb-esc .esc-range::-webkit-slider-runnable-track {
+  box-sizing: border-box;
+  height: 10px;
+  border: 3px solid transparent;
+  border-image: var(--bbb-track) 3 fill round;
+}
+.bbb-esc .esc-range::-moz-range-track {
+  height: 4px;
+  border: 3px solid transparent;
+  border-image: var(--bbb-track) 3 fill round;
+}
+.bbb-esc .esc-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 24px;
+  margin-top: -10px;
+  border: 0;
+  background: #c9a85d var(--bbb-thumb) center/100% 100%;
+}
+.bbb-esc .esc-range::-moz-range-thumb {
+  width: 18px;
+  height: 24px;
+  border: 0;
+  border-radius: 0;
+  background: #c9a85d var(--bbb-thumb) center/100% 100%;
+}

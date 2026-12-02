@@ -48,8 +48,8 @@ test('furnace UI shift routes input/fuel, rejects invalid insertion/output place
 test('breaking an open furnace closes the view, drops each real stack once, and returns the independent cursor stack', t => {
   const { c, ui, f } = fixture(t), i = c.inventory;
   f.slots = [stack('sand', 2), stack('stick'), stack('glass', 3)]; i.cursor = stack('oak.planks'); i.changed();
-  c.world.destroyBlock(0, 0, 0, { gameMode: 'survival' });
-  assert.equal(ui.mode, 'ready'); assert.equal(i.furnace, null); assert.equal(i.cursor, null); assert.equal(c.drops.total(), 6n);
+  c.world.destroyBlock(0, 0, 0, { gameMode: 'survival', tool: stack('wood.pickaxe') });
+  assert.equal(ui.mode, 'ready'); assert.equal(i.furnace, null); assert.equal(i.cursor, null); assert.equal(c.drops.total(), 7n);
   assert.equal(i.slots[0].id, 'oak.planks'); assert.ok(f.slots.every(s => s === null));
-  assert.equal(c.world.destroyBlock(0, 0, 0, { gameMode: 'survival' }), false); assert.equal(c.drops.total(), 6n);
+  assert.equal(c.world.destroyBlock(0, 0, 0, { gameMode: 'survival' }), false); assert.equal(c.drops.total(), 7n);
 });

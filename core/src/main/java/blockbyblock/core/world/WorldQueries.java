@@ -1,6 +1,7 @@
 package blockbyblock.core.world;
 
 import blockbyblock.core.world.shape.BlockGeometry;
+import blockbyblock.core.world.shape.BlockDefinition;
 import blockbyblock.core.world.shape.QueryKind;
 import blockbyblock.core.world.shape.Shape;
 import java.util.ArrayList;
@@ -67,6 +68,19 @@ final class WorldQueries {
         // Each candidate contributes at most nine boxes.
         for (WorldBlock b : storage.indexedEdits(WorldStorage.Index.SOLIDS, min, max))
             for (double[] box : boxes(b, QueryKind.COLLISION)) result.add(box);
+        if (storage.generator!=null && min!=null && max!=null && max[1]>GeneratedTerrain.MIN_SURFACE && min[1]<storage.topY
+            && WorldStorage.safe(Math.floor(min[0])) && WorldStorage.safe(Math.floor(max[0]))
+            && WorldStorage.safe(Math.floor(min[2])) && WorldStorage.safe(Math.floor(max[2]))) {
+            for (long z=(long)Math.floor(min[2]);z<=max[2];z++) for (long x=(long)Math.floor(min[0]);x<=max[0];x++) {
+                int from=Math.max(storage.generator.surface(x,z)+1,(int)Math.floor(min[1]));
+                for (int y=from;y<=max[1] && y<storage.topY;y++) {
+                    if (!"cactus".equals(storage.generator.decoration(x,y,z))) continue;
+                    WorldBlock b=storage.blockAt(x,y,z);
+                    if (b!=null && b.definition.shape==Shape.CACTUS)
+                        for (double[] box : boxes(b,QueryKind.COLLISION)) result.add(box);
+                }
+            }
+        }
         return result;
     }
 
@@ -80,6 +94,7 @@ final class WorldQueries {
             low[a] = Math.floor(lowMin[a] + eps); high[a] = Math.floor(highMax[a] - eps);
             cells *= Math.max(0, high[a] - low[a] + 1);
         }
+        if (storage.generator != null) return generatedSolidInBox(low,high);
         if (cells > storage.removedCount) return true;
         long removed = 0;
         // Only stored non-full replacements can remove analytic full cells.
@@ -87,6 +102,23 @@ final class WorldQueries {
             if (b.x >= low[0] && b.x <= high[0] && b.y >= low[1] && b.y <= high[1]
                 && b.z >= low[2] && b.z <= high[2]) removed++;
         return cells > removed;
+    }
+
+    private boolean generatedSolidInBox(double[] low,double[] high) {
+        if (low[0]>high[0] || low[1]>high[1] || low[2]>high[2]) return false;
+        double guaranteed = low[1]==0 && high[1]>=0 ? (high[0]-low[0]+1)*(high[2]-low[2]+1) : 0;
+        if (guaranteed > storage.removedCount) return true;
+        if (!WorldStorage.safe(low[0]) || !WorldStorage.safe(high[0]) || !WorldStorage.safe(low[2]) || !WorldStorage.safe(high[2])) return false;
+        for (long z=(long)low[2];z<=(long)high[2];z++) for (long x=(long)low[0];x<=(long)high[0];x++) {
+            int h = storage.generator.surface(x,z);
+            for (int y=(int)low[1];y<=high[1];y++) {
+                if (storage.removedAt(x,y,z)) continue;
+                if (y<=h && !storage.generator.carved(x,y,z)) return true;
+                String id=storage.generator.decoration(x,y,z);
+                if (id!=null && BlockDefinition.forId(id).shape==Shape.CUBE) return true;
+            }
+        }
+        return false;
     }
 
     static boolean overlap(double[] min, double[] max, double[] box) {
@@ -127,6 +159,28 @@ final class WorldQueries {
         boundaries.addAll(collisionBoxes(queryMin, queryMax));
         TreeSet<Double> times = new TreeSet<>(); times.add(0.0); times.add(1.0);
         addBreakpoints(boundaries, times, x, y, z, half, dx, dz, depth, min, max);
+        if (storage.generator != null && (dx != 0 || dz != 0)) {
+            double[] travel = {dx,dx,dz,dz};
+            double[] edges = {min[0],max[0],min[2],max[2]}, next = new double[4];
+            for (int i=0;i<4;i++) {
+                double v=travel[i], edge=edges[i];
+                next[i]=v==0 ? Double.POSITIVE_INFINITY :
+                    ((v>0 ? Math.floor(edge)+1 : Math.ceil(edge)-1)-edge)/v;
+            }
+            double previous = 0;
+            double nextEdit = times.higher(0.0);
+            while (previous < 1) {
+                double t = nextEdit;
+                for (double at : next) t = Math.min(t,at);
+                double middle = (previous+t)/2;
+                if (!supportProbe(x+dx*middle,y,z+dz*middle,half,depth) || !supportProbe(x+dx*t,y,z+dz*t,half,depth)) return false;
+                for (int i=0;i<4;i++) if (next[i]==t) next[i] += 1/Math.abs(travel[i]);
+                if (t==1) break;
+                if (t==nextEdit) nextEdit=times.higher(t);
+                previous=t;
+            }
+            return true;
+        }
         double previous = 0;
         // At most sixteen times per box plus endpoints; no arbitrary distance subdivisions.
         for (double t : times) {

@@ -10,6 +10,8 @@ export const DROPPED_ITEM_RENDER_SETTINGS = Object.freeze({
   bounds: Object.freeze({ radius: .5, offset: Object.freeze({ x: 0, y: .3, z: 0 }) }),
   detail: Object.freeze({ distance: 24, hysteresis: .5 }),
 });
+import { shadeEntity } from './daylight-material.js';
+
 export class DroppedItemRenderer {
   constructor(scene, { visibility = new EntityVisibility(), settings = DROPPED_ITEM_RENDER_SETTINGS } = {}) {
     Object.assign(this, { scene, visibility, settings });
@@ -60,11 +62,20 @@ export class DroppedItemRenderer {
         const i = mesh.children.length, cube = this.prototype.clone();
         cube.position.fromArray(PILE_OFFSETS[i]); cube.rotation.y = i * .37; mesh.add(cube);
       }
-      mesh.children.forEach((cube, i) => { cube.visible = i < desired; setItemAppearance(cube, pile.item ?? 'dirt'); });
+      const item=pile.item??'dirt';
+      if (state.drawnCount!==desired || state.drawnItem!==item) {
+        mesh.children.forEach((cube,i)=>{
+          cube.visible=i<desired;
+          if (cube.visible) setItemAppearance(cube,item);
+        });
+        state.drawnCount=desired;state.drawnItem=item;
+        state.cosmeticFrame=undefined;
+      }
       const ageTicks = (drops.time - pile.born) * 20 + alpha;
       const bob = Math.sin(ageTicks / 10 + pile.phase) * .1 + .1;
       mesh.position.set(at.x, at.y + .2 + bob + bobDelta, at.z);
       mesh.rotation.y = ageTicks / 20 + pile.phase;
+      if (drops.world?.light && this.visibility.updateCosmetics(state)) shadeEntity(mesh,drops.world,{...at,y:at.y+.25});
     }
     for (const [id, mesh] of this.meshes) if (!live.has(id)) { this.scene.remove(mesh); this.meshes.delete(id); }
     for (const id of this.states.keys()) if (!live.has(id)) this.states.delete(id);

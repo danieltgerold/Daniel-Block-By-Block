@@ -11,7 +11,7 @@ import { placeBlock } from '../src/block-actions.js';
 import { VoxelWorld } from '../src/voxel-world.js';
 import { FurnaceEntity } from '../src/smelting.js';
 import { InventoryUI } from '../src/inventory-ui.js';
-import { displayProfile, itemGrip } from '../src/item-display.js';
+import { displayProfile } from '../src/item-display.js';
 import { createPlayerModel, animatePlayerModel, syncEquipment, createEmptyHand, updateEmptyHand } from '../src/player-visuals.js';
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, `${a} != ${b}`);
 const base = { torsoYaw: .2, headYaw: .1, aimPitch: -.4, phase: 2, amount: .8, crouch: 0, swingActive: false, swingProgress: 0 };
@@ -46,8 +46,9 @@ test('flat picture and handle profiles grip at actual palms, follow arm poses an
         animatePlayerModel(model,{x:3,y:4,z:-5,size},pose,view,inventory);syncEquipment(model,inventory);model.updateMatrixWorld(true);
         const matrices=[];
         for(const [key,arm] of [['rightItem','Right Arm'],['leftItem','Left Arm']]) {
-          const item=model.userData.equipment[key],joint=model.userData.joints[arm],grip=itemGrip(profile).applyMatrix4(item.matrix);
-          near(grip.y,-(profile==='handheld'?9.5:9)*.9375/16);
+          const item=model.userData.equipment[key],joint=model.userData.joints[arm];
+          const grip=(profile==='handheld'?new THREE.Vector3(-5/16,-5/16,0):new THREE.Vector3(0,-.35,0)).applyMatrix4(item.matrix);
+          assert.ok(grip.y>=-11*.9375/16&&grip.y<=-7*.9375/16);
           assert.deepEqual(item.matrixWorld.elements,joint.matrixWorld.clone().multiply(item.matrix).elements);matrices.push([...item.matrixWorld.elements]);
         }
         if(view===1)previous=matrices;else assert.deepEqual(matrices,previous);

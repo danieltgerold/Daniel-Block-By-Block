@@ -12,6 +12,7 @@ final class WorldStorage {
     enum Index { SOLIDS, REMOVALS, SOURCES, WATERS }
     final double baseY, topY;
     final int depth;
+    final GeneratedTerrain generator;
     long removedCount;
     private final String[] layers;
     private final LinkedHashMap<ChunkKey, LinkedHashMap<BlockKey, WorldBlock>> edits = new LinkedHashMap<>();
@@ -19,19 +20,24 @@ final class WorldStorage {
     private static final int[][] DIRECTIONS = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
 
     WorldStorage(double baseY, String[] layers) {
+        this(baseY,layers,null);
+    }
+
+    WorldStorage(double baseY,String[] layers,GeneratedTerrain generator) {
         if (!safe(baseY) || layers == null || layers.length > 384)
             throw new IllegalArgumentException("Invalid terrain configuration");
         this.layers = layers.clone();
         // At most 384 explicitly configured full-cube layers.
         for (String id : this.layers) if (BlockDefinition.forId(id).shape != Shape.CUBE)
             throw new IllegalArgumentException("Terrain layers must be full cubes");
-        this.baseY = baseY; this.depth = layers.length; this.topY = baseY + depth;
+        this.generator = generator;
+        this.baseY = baseY; this.depth = generator == null ? layers.length : GeneratedTerrain.TOP; this.topY = baseY + depth;
         for (int i = 0; i < Index.values().length; i++) indices.add(new LinkedHashMap<>());
     }
 
     String[] getLayers() { return layers.clone(); }
 
-    boolean hasWaters() { return !indices.get(Index.WATERS.ordinal()).isEmpty(); }
+    boolean hasWaters() { return generator != null || !indices.get(Index.WATERS.ordinal()).isEmpty(); }
 
     static boolean safe(double n) { return n == Math.floor(n) && Math.abs(n) <= 9007199254740991.0; }
     private record ChunkKey(long x, long z) {}
@@ -41,7 +47,9 @@ final class WorldStorage {
     }
     private static BlockKey key(double x, double y, double z) { return new BlockKey((long) x, (long) y, (long) z); }
 
-    String baseIdAt(double y) {
+    String baseIdAt(double x,double y,double z) {
+        if (generator != null) return safe(x) && safe(y) && safe(z) && y >= 0 && y < topY
+            ? generator.blockIdAt((long)x,(int)y,(long)z) : null;
         double i = y - baseY;
         return i >= 0 && i < depth && i == Math.floor(i) ? layers[(int) i] : null;
     }
@@ -52,12 +60,24 @@ final class WorldStorage {
             WorldBlock edit = cells == null ? null : cells.get(key(x, y, z));
             if (edit != null) return edit.id == null ? null : edit;
         }
-        String id = baseIdAt(y);
-        return id == null ? null : new WorldBlock(x, y, z, id, defaults(BlockDefinition.forId(id)), 0, false);
+        String id = baseIdAt(x,y,z);
+        return id == null ? null : new WorldBlock(x, y, z, id, baseState(x,y,z,id), 0, false,
+            generator!=null && id.equals("water"));
     }
 
     String blockIdAt(double x, double y, double z) {
         WorldBlock b = blockAt(x, y, z); return b == null ? null : b.id;
+    }
+
+    private BlockState baseState(double x,double y,double z,String id) {
+        BlockDefinition definition=BlockDefinition.forId(id);
+        if (generator!=null && id.equals("tall.grass") && y>generator.surface((long)x,(long)z)+1)
+            return BlockState.of(definition,"","","upper","","",false);
+        if (generator!=null && id.equals("cocoa.pod"))
+            return BlockState.of(definition,Integer.toString(generator.cocoaAge((long)x,(int)y,(long)z)),"east","","","",false);
+        if (generator!=null && id.equals("vine"))
+            return BlockState.of(definition,"",generator.vineFacing((long)x,(int)y,(long)z),"","","",false);
+        return defaults(definition);
     }
 
     static BlockState defaults(BlockDefinition d) {
@@ -65,6 +85,9 @@ final class WorldStorage {
             case SLAB -> BlockState.of(d, "bottom", "", "", "", "", false);
             case STAIRS -> BlockState.of(d, "", "north", "bottom", "straight", "", false);
             case DOOR -> BlockState.of(d, "", "north", "", "", "left", false);
+            case VINE -> BlockState.of(d, "", "north", "", "", "", false);
+            case COCOA -> BlockState.of(d, "", "east", "", "", "", false);
+            case PLANT -> BlockState.of(d, "", "", d.id.equals("tall.grass") ? "lower" : "", "", "", false);
             default -> BlockState.of(d, "", "", "", "", "", false);
         };
     }
@@ -98,16 +121,43 @@ final class WorldStorage {
     }
 
     private void setInternal(WorldBlock next, WorldBlock previous) {
-        boolean base = baseIdAt(next.y) != null;
+        String baseId = baseIdAt(next.x,next.y,next.z);
+        boolean base = baseId != null && BlockDefinition.forId(baseId).solid && BlockDefinition.forId(baseId).shape==Shape.CUBE;
         if (base) removedCount += (previous != null && previous.fullCube() ? 1 : 0) - (next.fullCube() ? 1 : 0);
-        String baseId = baseIdAt(next.y);
         boolean isDefault = next.id == null ? baseId == null
-            : next.id.equals(baseId) && sameState(next.state, defaults(next.definition));
+            : next.id.equals(baseId) && sameState(next.state,baseState(next.x,next.y,next.z,baseId)) && (!next.water() || next.source());
         update(edits, next, !isDefault);
         update(indices.get(Index.SOLIDS.ordinal()), next, !isDefault && next.definition != null && next.definition.solid);
         update(indices.get(Index.REMOVALS.ordinal()), next, !isDefault && base && !next.fullCube());
         update(indices.get(Index.SOURCES.ordinal()), next, !isDefault && next.source());
         update(indices.get(Index.WATERS.ordinal()), next, !isDefault && next.water());
+    }
+
+    List<WorldBlock> generatedWaters(double[] min,double[] max) {
+        List<WorldBlock> found=new ArrayList<>();
+        if (generator==null || min[1]>=topY || max[1]<1) return found;
+        long x0=(long)Math.floor(min[0]),z0=(long)Math.floor(min[2]);
+        if (!safe(x0) || !safe(z0) || !safe(Math.ceil(max[0])) || !safe(Math.ceil(max[2]))) return found;
+        for (long z=z0;z<max[2];z++) for (long x=x0;x<max[0];x++) {
+            int end=generator.waterTop(x,z),start=Math.max(generator.surface(x,z)+1,(int)Math.floor(min[1]));
+            for (int y=start;y<end && y<max[1];y++) {
+                WorldBlock b=blockAt(x,y,z);
+                if (b!=null && b.generatedWater) found.add(b);
+            }
+            for (var span : generator.localPools(x,z)) {
+                if (!span.fluid().equals("water")) continue;
+                for (int y=Math.max(span.start(),(int)Math.floor(min[1]));y<span.end() && y<max[1];y++) {
+                    WorldBlock b=blockAt(x,y,z);
+                    if (b!=null && b.generatedWater) found.add(b);
+                }
+            }
+        }
+        return found;
+    }
+
+    boolean removedAt(long x,int y,long z) {
+        var cells = indices.get(Index.REMOVALS.ordinal()).get(chunk(x,z));
+        return cells != null && cells.containsKey(key(x,y,z));
     }
 
     private static void update(LinkedHashMap<ChunkKey, LinkedHashMap<BlockKey, WorldBlock>> index,
