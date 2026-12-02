@@ -1,7 +1,7 @@
 import { DIFFICULTIES } from './difficulty.js';
 import { CREATION_RULES, GAME_MODES, WORLD_TYPES, createLocalWorld } from './local-worlds.js';
 import { TEMPLECRAFT_SPLASHES } from './menu-art/title/templecraft-splashes.js';
-import { captureWorld, downloadWorld, parseWorldExport, restoreWorld } from './world-save.js';
+import { captureWorld, downloadWorld, parseWorldExport, restoreWorld, trimLegacySavedMobs } from './world-save.js';
 import { WORLD_SLOTS } from './world-store.js';
 import { DEFAULT_DAY_TIME, WORLD_RULE_DEFAULTS, validRandomTickSpeed } from './world-clock.js';
 import { resolveSeed } from './generated-terrain.js';
@@ -9,8 +9,8 @@ import { resolveSeed } from './generated-terrain.js';
 import { validateName } from './chat.js';
 
 export class TitleMenu {
-  constructor(document, { onPlay, onHost, onJoin, onlineName, onSettings, store, random = Math.random }) {
-    Object.assign(this, { document, onPlay, onHost, onJoin, onlineName, onSettings, store, random });
+  constructor(document, { onPlay, onHost, onJoin, onlineName, onSettings, store, recoverHosted, needsHostedDelete, onDeleteHosted, random = Math.random }) {
+    Object.assign(this, { document, onPlay, onHost, onJoin, onlineName, onSettings, store, recoverHosted, needsHostedDelete, onDeleteHosted, random });
     this.root = document.getElementById('title-menu');
     this.views = [...this.root.querySelectorAll('[data-title-view]')];
     this.form = document.getElementById('create-world');
@@ -98,6 +98,19 @@ export class TitleMenu {
     document.getElementById('confirm-world-delete').addEventListener('click', () => {
       if (this.page === 'delete') this.deleteWorld();
     });
+    this.localDeleteButton = document.getElementById('offer-local-world-delete');
+    this.localDeleteButton?.addEventListener('click',()=>{
+      if (this.page!=='delete' || this.busy || this.localDeleteButton.hidden) return;
+      document.getElementById('local-delete-world-name').textContent=this.selected.name;
+      document.getElementById('local-delete-status').textContent='';
+      this.show('local-delete');
+    });
+    document.getElementById('confirm-local-world-delete')?.addEventListener('click',()=>{
+      if(this.page==='local-delete')this.deleteWorld(true);
+    });
+    document.getElementById('confirm-end-hosting')?.addEventListener('click',()=>{
+      if(this.page==='end-hosting')this.run(document.getElementById('end-hosting-status'),()=>this.playSolo(this.selected,true));
+    });
     this.form.addEventListener('submit', event => {
       event.preventDefault();
       if (this.page === 'create') this.create();
@@ -107,7 +120,7 @@ export class TitleMenu {
     this.root.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || this.page === 'title') return;
       event.preventDefault();
-      this.openPage(['create','rules','delete'].includes(this.page) ? 'worlds' : 'title');
+      this.openPage(['create','rules','delete','local-delete','end-hosting'].includes(this.page) ? 'worlds' : 'title');
     });
   }
 
@@ -165,12 +178,17 @@ export class TitleMenu {
         const date = new Date(record.lastPlayed).toLocaleString([], { dateStyle:'medium', timeStyle:'short' });
         row.append(heading, this.element('p', WORLD_TYPES[record.type].label+' ? '+GAME_MODES[record.gameMode]),
           this.element('p','Last played '+date,'world-slot-date'));
-        if (this.hosting || record.online) {
+        if (record.deleting) actions.append(this.slotButton(slot,'export','Export'));
+        else if (this.hosting) {
           actions.append(this.slotButton(slot,'host',record.online?'Reconnect':'Host World',true));
           if(record.online)actions.append(this.slotButton(slot,'export','Export'));
         }
-        else actions.append(this.slotButton(slot,'play','Play',true), this.slotButton(slot,'rules','Game Rules'),
-          this.slotButton(slot,'export','Export'), this.slotButton(slot,'delete','Delete'));
+        else {
+          actions.append(this.slotButton(slot,'play','Play',true));
+          if(!record.online)actions.append(this.slotButton(slot,'rules','Game Rules'));
+          actions.append(this.slotButton(slot,'export','Export'));
+        }
+        actions.append(this.slotButton(slot,'delete',record.deleting?'Retry Delete':'Delete'));
       } else {
         row.append(heading);
         actions.append(this.slotButton(slot,'create','Create World',true), this.slotButton(slot,'import','Import World'));
@@ -204,7 +222,14 @@ export class TitleMenu {
     if (action === 'delete') {
       this.selected = record;
       this.deleteName.textContent = record.name;
+      const note = this.document.getElementById('delete-hosted-note');
+      if (note) {
+        note.hidden = !this.needsHostedDelete?.(record);
+        note.textContent = record.online ? 'This will also end the active session, revoke its World Key, and delete the hosted save.'
+          : 'Any hosted copy and its World Key will also be removed.';
+      }
       this.deleteStatus.textContent = '';
+      if(this.localDeleteButton)this.localDeleteButton.hidden=true;
       this.show('delete');
     } else if (action === 'rules') {
       this.run(this.slotStatus, async () => {
@@ -218,12 +243,32 @@ export class TitleMenu {
       });
     } else if (action === 'host' || action === 'play' || action === 'export') {
       this.run(this.slotStatus, async () => {
+        if(action==='play')return this.playSolo(record);
         const snapshot = await this.store.read(record);
         if (action === 'export') downloadWorld(this.document,snapshot);
-        else if (action==='host') await this.onHost(record,snapshot);
-        else this.onPlay({ ...restoreWorld(snapshot), record });
+        else await this.onHost(record,snapshot);
       });
     }
+  }
+  async playSolo(record,endActive=false) {
+    let snapshot=await this.store.read(record);
+    if(record.online){
+      const result=await this.recoverHosted(record,endActive);
+      if(result.status==='active'){
+        this.selected=record;
+        this.document.getElementById('end-hosting-world-name').textContent=record.name;
+        this.document.getElementById('end-hosting-status').textContent='';
+        this.show('end-hosting');
+        return;
+      }
+      const missing=result.status==='missing';
+      if(result.status==='saved')snapshot=result.snapshot;
+      else if(!missing)throw new Error('Could not recover the hosted save. Try again.');
+      snapshot=trimLegacySavedMobs(snapshot);
+      const restored=restoreWorld(snapshot);
+      record=await this.store.finishHosting(record,snapshot,{missing});
+      this.onPlay({...restored,record});
+    } else this.onPlay({...restoreWorld(snapshot),record});
   }
 
   importWorld(file) {
@@ -247,12 +292,22 @@ export class TitleMenu {
     });
   }
 
-  deleteWorld() {
-    return this.run(this.deleteStatus, async () => {
-      await this.store.delete(this.selected);
+  deleteWorld(localOnly=false) {
+    const status=localOnly?this.document.getElementById('local-delete-status'):this.deleteStatus;
+    return this.run(status, async () => {
+      const hosted = Boolean(this.needsHostedDelete?.(this.selected));
+      if (hosted && !localOnly) {
+        this.selected = await this.store.beginHostedDelete(this.selected);
+        try { await this.onDeleteHosted(this.selected); }
+        catch(error){
+          if(error.code==='credential' && this.localDeleteButton)this.localDeleteButton.hidden=false;
+          throw error;
+        }
+      }
+      await this.store.delete(this.selected, hosted||localOnly);
       this.show('worlds');
       await this.loadSlots();
-      this.slotStatus.textContent = 'World deleted.';
+      this.slotStatus.textContent = localOnly?'Local copy deleted.':'World deleted.';
     });
   }
   syncSeed() {

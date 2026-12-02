@@ -12,6 +12,7 @@ import { RenderPreferences } from '../src/render-preferences.js';
 import { MobRenderer } from '../src/mob-renderer.js';
 import { MovementController } from '../src/movement.js';
 import { VoxelWorld } from '../src/voxel-world.js';
+import { captureWorld, restoreWorld, trimLegacySavedMobs } from '../src/world-save.js';
 
 const tick = (controller, count = 1, input = {}) => {
   for (let i = 0; i < count; i++) controller.update(.05, input);
@@ -137,7 +138,7 @@ test('natural groups, summon, pen collision, hitboxes and snapshots use the same
   const snapshot = JSON.parse(JSON.stringify(world.save())), restored = new VoxelWorld();
   restored.load(snapshot);
   assert.deepEqual(restored.mobs.save(), snapshot.mobs);
-  assert.equal(restored.mobs.entities.find(mob => mob.id === baby.id).growthTicks, 23999);
+  assert.equal(restored.mobs.entities.length,0,'animals stay compact until a player visits the chunk');
   const replies = [];
   applyCommand({ controller, reply: message => replies.push(message) }, '/summon pig 3.5 4 3.5');
   assert.equal(replies.at(-1), 'Summoned a pig.');
@@ -224,4 +225,30 @@ test('F3+B and the menu checkbox flag the same smooth, depth-tested pig outlines
       assert.ok(line.scale.toArray().every(side => Math.abs(side - mob.width) < 1e-9));
     }
   }
+});
+
+test('mob saves retain shared chunks and trim never-encountered mobs from legacy uploads', () => {
+  const world = new VoxelWorld();
+  world.doMobSpawning = false;
+  const controller = new MovementController(world);
+  controller.teleport({x:-.5,y:4,z:.5});
+  const adjacent = world.mobs.spawn('pig',{x:.5,y:4,z:3.5});
+  const met = world.mobs.spawn('pig',{x:-5.5,y:4,z:3.5});
+  const guestMob = world.mobs.spawn('pig',{x:33.5,y:4,z:3.5});
+  assert.deepEqual(world.mobs.save().animalChunks,[[-1,0,{pig:[10,4,3]}]]);
+  world.getMobEncounterPlayers = () => [{x:35.5,y:4,z:.5}];
+  world.mobs.tick();
+  world.getMobEncounterPlayers = () => [];
+  controller.teleport({x:100.5,y:4,z:.5});
+  const snapshot = captureWorld({name:'Mob persistence',world,controller});
+  assert.deepEqual(snapshot.world.mobs.animalChunks.map(([x,z])=>[x,z]),[[-1,0],[2,0]]);
+  assert.deepEqual(restoreWorld(snapshot).world.mobs.save(),snapshot.world.mobs);
+
+  const legacy = { ...snapshot,version:1,player:{ ...snapshot.player,x:.5 },
+    world:{ ...snapshot.world,mobs:{tick:world.mobs.tickCount,serial:world.mobs.serial,spawnOrigin:world.mobs.spawnOrigin,
+      entities:[adjacent.save(),met.save(),guestMob.save()] } } };
+  const prepared = trimLegacySavedMobs(legacy);
+  assert.deepEqual(prepared.world.mobs.animalChunks,[[0,0,{pig:[0,4,3]}]]);
+  assert.equal(legacy.world.mobs.entities.length,3);
+  assert.deepEqual(restoreWorld(legacy).world.mobs.save(),prepared.world.mobs);
 });

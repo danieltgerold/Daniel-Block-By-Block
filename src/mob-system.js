@@ -1,3 +1,4 @@
+import { EntityBuckets } from './entity-buckets.js';
 import { hasGrowingLight } from './world-light.js';
 import { COW, SHEEP } from './animals.js';
 import { SKELETON } from './skeleton.js';
@@ -13,6 +14,9 @@ import { CHUNK_SIZE, PLAYER_HALF_WIDTH, PLAYER_STANDING_HEIGHT, chunkKey, player
 import { PIG, tickGroundMob } from './pig.js';
 import { applyLivingKnockback, moveLivingMob } from './living-movement.js';
 import { CompanionJobs, isCompanion } from './companion-jobs.js';
+import { isInsideGeneratedCave } from './cave-ambience.js';
+import { carvedCell } from './cave-generation.js';
+import { AnimalRecords, ANIMAL_RECORD_VERSION, compactMobSave, groupAnimalRecords, isOrdinaryAnimal } from './animal-records.js';
 
 const PASSIVES = [PIG, COW, SHEEP, CHICKEN];
 const JENNY = Object.freeze({
@@ -35,6 +39,10 @@ export const MOB_TYPES = [...TYPES.keys()];
 const AXES = ['x', 'y', 'z'];
 export const MOB_SIMULATION_RANGE = 128;
 const withinRange = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= MOB_SIMULATION_RANGE;
+const distanceSquared = (a, b) => (a.x-b.x)**2 + (a.y-b.y)**2 + (a.z-b.z)**2;
+const hostilePass = 400, attemptsPerTick = 2, attemptsPerPass = 18;
+export const shareMobChunk = (a, b) => Math.floor(a.x / CHUNK_SIZE) === Math.floor(b.x / CHUNK_SIZE)
+  && Math.floor(a.z / CHUNK_SIZE) === Math.floor(b.z / CHUNK_SIZE);
 const overlaps = (a, b) => AXES.every(axis => a.min[axis] < b.max[axis] && a.max[axis] > b.min[axis]);
 const validPosition = at => AXES.every(axis => Number.isFinite(at?.[axis]) && Math.abs(at[axis]) < Number.MAX_SAFE_INTEGER - 256);
 
@@ -98,7 +106,9 @@ export class LivingMob {
   save() {
     const { id, x, y, z, yaw, health, baby, growthTicks, deathTicks, vx, vy, vz, launched, loveTicks, breedingCooldown } = this;
     const fuseState = this.definition === BOOMER ? { fuse: this.fuse, forcedFuse: this.forcedFuse, swelling: this.swelling, air: this.air } : {};
-    Object.assign(fuseState,{gear:this.gear,eggTimer:this.eggTimer,effect:this.effect,carried:this.carried});
+    for (const key of ['gear','eggTimer','effect','carried']) {
+      if (this[key] !== undefined) fuseState[key] = this[key];
+    }
     return { id, type: this.definition.id, x, y, z, yaw, health, baby, growthTicks, deathTicks, vx, vy, vz, launched, loveTicks, breedingCooldown, burnTicks:this.burnTicks, burnPulse:this.burnPulse, woolColor:this.woolColor, sheared:this.sheared, grazeTicks:this.grazeTicks, helmet:this.helmet, lastPlayerHit:Number.isFinite(this.lastPlayerHit) ? this.lastPlayerHit : null, ...fuseState };
   }
   eyesObstructed(world) {
@@ -187,6 +197,10 @@ export class MobSystem {
     this.world = world;
     this.companions = new CompanionJobs(world);
     this.entities = [];
+    this.index=new EntityBuckets();
+    this.companionEntities=new Set();
+    this.encountered = new WeakSet();
+    this.animalRecords = new AnimalRecords();
     this.active = [];
     this.tickCount = this.serial = 0;
     this.spawnOrigin = null;
@@ -199,6 +213,52 @@ export class MobSystem {
     return !this.entities.some(mob => mob !== except && overlaps(bounds, mob.bounds))
       && !(this.world.getPlayers?.() ?? []).some(player => overlaps(bounds, playerBounds(player)));
   }
+  nearby(at,radius) {
+    return this.index.query(at.x-radius,at.z-radius,at.x+radius,at.z+radius);
+  }
+
+  replaceEntities(entities) {
+    this.entities=entities;this.index.reset(entities);
+    this.companionEntities=new Set(entities.filter(isCompanion));
+  }
+
+  encounterPlayers() {
+    return this.world.getMobEncounterPlayers?.() ?? (this.world.isPlayerAlive?.()===false ? [] : this.world.getPlayers?.()??[]);
+  }
+  recordEncounters() {
+    const players = this.encounterPlayers();
+    for (const player of players) {
+      const x = Math.floor(player.x / CHUNK_SIZE) * CHUNK_SIZE;
+      const z = Math.floor(player.z / CHUNK_SIZE) * CHUNK_SIZE;
+      for (const mob of this.index.query(x,z,x+CHUNK_SIZE-1,z+CHUNK_SIZE-1)) {
+        if (mob.alive && isOrdinaryAnimal(mob.definition.id) && shareMobChunk(mob,player)) this.encountered.add(mob);
+      }
+    }
+  }
+  restoreAnimal(record) {
+    const {world}=this, type=TYPES.get(record.type), half=type.width/2;
+    for (let radius=0;radius<=2;radius++) for (let dz=-radius;dz<=radius;dz++) for (let dx=-radius;dx<=radius;dx++) {
+      if (Math.max(Math.abs(dx),Math.abs(dz))!==radius) continue;
+      const x=record.x+dx, z=record.z+dz;
+      for (const dy of [0,1,-1,2,-2,3,-3]) {
+        const floor=world.blockAt(x,record.y+dy-1,z);
+        if (!floor?.definition.solid) continue;
+        for (const box of world.boxesFor(floor)) {
+          const at={x:x+.5,y:box.max.y,z:z+.5};
+          if (!this.canOccupy(at,type.width,type.height) || !world.isSupported(at,half)) continue;
+          const min={x:at.x-half,y:at.y,z:at.z-half}, max={x:at.x+half,y:at.y+type.height,z:at.z+half};
+          if (world.fluids.sample(min,max).inWater || world.lava.sample(min,max).inWater || world.fire.touches(min,max)
+            || [...this.nearby(at,2)].some(other=>other.alive&&overlaps({min,max},other.bounds))) continue;
+          const restored=this.spawn(type.id,at);
+          if (!restored) continue;
+          this.encountered.add(restored);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   spawn(type, at, { baby = false, force = false, natural = false } = {}) {
     const definition = TYPES.get(type), scale = baby ? .5 : 1;
     if (!definition || this.world.difficulty === 0 && !definition.passive || !validPosition(at) || !force && !this.canOccupy(at, definition.width * scale, definition.height * scale)) return null;
@@ -207,7 +267,8 @@ export class MobSystem {
     mob.grounded = this.world.isSupported(mob, mob.width / 2);
     if (natural) equipHostile(mob,this.world);
     definition.onSpawn?.(mob,this,natural);
-    this.entities.push(mob);
+    this.entities.push(mob);this.index.update(mob);
+    if(isCompanion(mob))this.companionEntities.add(mob);
     if (!this.player || (this.world.getPlayers?.()??[this.player]).some(player=>withinRange(mob,player))) this.active.push(mob);
     return mob;
   }
@@ -240,13 +301,20 @@ export class MobSystem {
     this.pathBudget--;
     return true;
   }
-  spawnPass(player) {
+  spawnPass(player, staggered = false) {
+    const work = this.passiveSpawnCandidates(player);
+    if (staggered) {
+      this.passiveSpawnWork = work;
+    } else {
+      while (!work.next().done) { /* Complete explicit spawn passes synchronously. */ }
+    }
+  }
+  *passiveSpawnCandidates(player) {
     const world = this.world, random = world.random;
-    if (world.light.settled) this.spawnHostiles(player);
     if (world.clock.phase >= 13000 && world.clock.phase < 23000) return;
 
     const counts = new Map(PASSIVES.map(species => [species, 0]));
-    for (const mob of this.entities) {
+    for (const mob of this.nearby(player,MOB_SIMULATION_RANGE)) {
       const count = counts.get(mob.definition);
       if (count !== undefined && mob.alive && withinRange(mob,player)) counts.set(mob.definition,count+1);
     }
@@ -272,32 +340,66 @@ export class MobSystem {
           for (const y of surfacesAt(x,z)) {
             const at = { x:x+.5,y,z:z+.5 };
             if (!withinRange(at,player) || !away(at,player) || !away(at,this.spawnOrigin)) continue;
-            if (world.light.direct(x,y,z) < 9 && !(world.light.settled && hasGrowingLight(world,x,y,z))) continue;
+            if (world.light.direct(x,y,z) < 9 && (!world.light.readyAt(x,z) || !hasGrowingLight(world,x,y,z))) continue;
             const baby = count > 0 && random() < .05;
             if (this.spawn(species.id,at,{baby})) { count++; break; }
           }
+          yield;
         }
         if (count) return;
       }
     }
   }
-  spawnHostiles(player) {
-    const { world } = this, random = world.random;
-    if (world.difficulty === 0) return;
-    let slots = 8 - this.entities.filter(mob => mob.alive && !mob.definition.passive && withinRange(mob, player)).length;
-    if (slots <= 0) return;
-    for (let attempt = 0; attempt < 18 && slots > 0; attempt++) {
-      const angle = random() * Math.PI * 2, radius = 25 + random() * 50;
-      const x = Math.floor(player.x + Math.cos(angle) * radius), z = Math.floor(player.z + Math.sin(angle) * radius);
-      const surface = world.columnTop(x,z)+1;
-      const high = Math.max(surface + 3, Math.min(surface + 32, Math.floor(player.y) + 4));
-      const low = Math.max(world.baseY + 1, Math.min(surface - 4, Math.floor(player.y) - 6));
-      for (let y = high; y >= low; y--) {
-        const at = { x: x + .5, y, z: z + .5 };
-        if (!withinRange(at, player) || Math.hypot(at.x - player.x, at.z - player.z) < 24) continue;
-        if (world.hasBlock(x, y, z) || !sturdyFace(world, x, y - 1, z, 0, 1, 0)) continue;
-        if (zombieSpawnLight(world,x,y,z) && this.spawn(HOSTILES[Math.floor(random() * HOSTILES.length)].id,at,{natural:true})) { slots--; break; }
+  hostileSpawns(players, nearbyPlayers = players, budget = attemptsPerTick) {
+    if (!players.length || this.world.difficulty === 0) {
+      this.hostileAttempts = 0;
+      return false;
+    }
+    if (this.tickCount % hostilePass === 0) {
+      this.hostileAttempts = Math.min(hostilePass * budget, players.length * attemptsPerPass);
+    }
+    const attempts = Math.min(this.hostileAttempts ?? 0, budget);
+    for (let i = 0; i < attempts; i++, this.hostileAttempts--) {
+      const player = players[(this.hostileTurn ?? 0) % players.length];
+      this.hostileTurn = (this.hostileTurn ?? 0) + 1;
+      this.tryHostileSpawn(player, nearbyPlayers);
+    }
+    return attempts > 0;
+  }
+  tryHostileSpawn(player, players) {
+    const { world } = this, { random, generator } = world;
+    const eye = player.eyeOffset ?? (player.crouching ? 1.27 : 1.62) * (player.size ?? 1);
+    const cave = isInsideGeneratedCave(world, {x:player.x,y:player.y+eye,z:player.z});
+    const angle = random() * Math.PI * 2, radius = 25 + random() * (cave ? 28 : 50);
+    const x = Math.floor(player.x + Math.cos(angle) * radius), z = Math.floor(player.z + Math.sin(angle) * radius);
+    if (!world.light.readyAt(x,z)) return;
+    const candidates = [];
+    if (cave) {
+      const carved = generator.carvedColumn(x,z), depth = Math.floor(player.y);
+      for (let offset = 0; offset <= 10; offset++) for (const y of offset ? [depth-offset,depth+offset] : [depth]) {
+        if (y > world.baseY && carvedCell(carved,y)) candidates.push(y);
       }
+    } else {
+      const ground = generator?.surface(x,z) ?? world.columnTop(x,z);
+      const top = world.columnTop(x,z) + 1;
+      for (let y = top; y >= Math.max(ground,top-32); y--) if (!generator?.isCarved(x,y,z)) candidates.push(y);
+    }
+    const type = HOSTILES[Math.floor(random() * HOSTILES.length)];
+    for (const y of candidates) {
+      const at = { x:x+.5, y, z:z+.5 };
+      if (!withinRange(at,player) || players.some(other => distanceSquared(at,other)<24**2)
+        || !sturdyFace(world,x,y-1,z,0,1,0) || cave && world.light.exposed(x,y,z)) continue;
+      const half = type.width/2;
+      const min = {x:at.x-half,y,z:at.z-half}, max = {x:at.x+half,y:y+type.height,z:at.z+half};
+      if (!this.canOccupy(at,type.width,type.height) || world.fluids.sample(min,max).inWater || world.lava.sample(min,max).inWater
+        || !zombieSpawnLight(world,x,y,z)) continue;
+      if ([...this.nearby(at,2)].some(mob=>mob.alive&&overlaps({min,max},mob.bounds))) continue;
+      let used = 0;
+      for (const mob of this.nearby(player,MOB_SIMULATION_RANGE)) {
+        if (mob.alive && !mob.definition.passive && withinRange(mob,player)
+          && isInsideGeneratedCave(world,mob) === cave && ++used >= 8) return;
+      }
+      return this.spawn(type.id,at,{natural:true});
     }
   }
   tickAudio(mob) {
@@ -331,23 +433,63 @@ export class MobSystem {
   }
   tick() {
     this.tickCount++;
+    this.animalRecords.visit(this.encounterPlayers(),this.tickCount,record=>this.restoreAnimal(record));
+    this.recordEncounters();
     const players=this.world.getPlayers?.() ?? [];
     this.player = players[0];
     if (this.player) this.spawnOrigin ??= this.world.findSpawn();
     this.pathBudget = 1;
-    this.active = this.player ? this.entities.filter(mob => mob.riding || this.companions.hasWork(mob) || players.some(player=>withinRange(mob,player))) : [...this.entities];
+    if(this.player){
+      const active=new Set();
+      for(const player of players)
+        for(const mob of this.nearby(player,MOB_SIMULATION_RANGE))if(withinRange(mob,player))active.add(mob);
+      for(const mob of this.companionEntities)if(this.companions.hasWork(mob))active.add(mob);
+      for(const boat of this.world.boats.entities)
+        for(const rider of boat.riders)if(!rider.player)active.add(rider);
+      this.active=[...active].sort((a,b)=>a.id-b.id);
+    } else this.active=[...this.entities];
     for (const mob of [...this.active]) {
       mob.tick(this);
       this.tickAudio(mob);
       if (!mob.alive && isCompanion(mob)) this.companions.death(mob);
     }
     pushLivingEntities(this.world,this.active,this.world.getLivingPlayers?.() ?? this.world.getLivingPlayer?.());
-    this.entities = this.entities.filter(mob => mob.deathTicks < 20);
-    this.active = this.active.filter(mob => mob.deathTicks < 20);
-    if (this.player && this.world.doMobSpawning && this.tickCount % 400 === 0) this.spawnPass(players[Math.floor(this.tickCount/400)%players.length]);
+    let expired=false;
+    this.active=this.active.filter(mob=>{
+      if(mob.deathTicks<20){this.index.update(mob);return true;}
+      this.index.delete(mob);this.companionEntities.delete(mob);expired=true;
+      return false;
+    });
+    if(expired)this.entities=this.entities.filter(mob=>mob.deathTicks<20);
+    if (this.world.doMobSpawning) {
+      const connected = this.world.getMobSpawningPlayers?.() ?? players;
+      const living = this.world.getLivingPlayers?.().filter(player=>connected.includes(player))
+        ?? (this.world.isPlayerAlive?.() === false ? [] : connected);
+      const stagger = Boolean(this.world.generator);
+      // A cold candidate can generate a chunk and its neighbors. Allow one
+      // generated candidate per tick across both types of spawn work.
+      const hostileWork = this.hostileSpawns(living, connected, stagger ? 1 : attemptsPerTick);
+      if (connected.length && this.tickCount % hostilePass === 0) {
+        this.passiveSpawnPlayer = connected[Math.floor(this.tickCount/hostilePass)%connected.length];
+        this.spawnPass(this.passiveSpawnPlayer, stagger);
+      }
+      const night = this.world.clock.phase >= 13000 && this.world.clock.phase < 23000;
+      if (!connected.includes(this.passiveSpawnPlayer) || night) this.passiveSpawnWork = null;
+      if (!hostileWork && this.passiveSpawnWork?.next().done) this.passiveSpawnWork = null;
+    } else {
+      this.hostileAttempts = 0;
+      this.passiveSpawnWork = null;
+    }
+    this.recordEncounters();
   }
   save() {
-    return { tick: this.tickCount, serial: this.serial, spawnOrigin: this.spawnOrigin, entities: this.entities.map(mob => {
+    this.recordEncounters();
+    const animals=[...this.animalRecords.pending()];
+    for (const mob of this.entities) if(mob.alive && isOrdinaryAnimal(mob.definition.id) && this.encountered.has(mob)) {
+      animals.push({type:mob.definition.id,x:mob.x,y:mob.y,z:mob.z});
+    }
+    return { tick:this.tickCount,serial:this.serial,spawnOrigin:this.spawnOrigin,animalFormat:ANIMAL_RECORD_VERSION,
+      animalChunks:groupAnimalRecords(animals),entities:[...this.companionEntities].filter(mob=>mob.alive).map(mob => {
       const data = mob.save(), carried = this.companions.snapshot(mob);
       return carried ? { ...data, companionCarried:carried } : data;
     }) };
@@ -363,31 +505,32 @@ export class MobSystem {
       Object.assign(mob,properties,{previous:baseline.get(state.id)??state});
       return [mob];
     });
+    this.replaceEntities(this.entities);
     this.active=this.entities;
   }
-  load(data) {
+  load(data,player) {
+    data=compactMobSave(data,player);
     this.tickCount = data?.tick ?? 0;
+    this.hostileAttempts = this.hostileTurn = 0;
     this.nextFarmCall = 0;
+    this.passiveSpawnWork = null;
+    this.passiveSpawnPlayer = null;
+    this.hostileAttempts = 0;
     this.serial = data?.serial ?? 0;
     this.spawnOrigin = data?.spawnOrigin ?? null;
     this.entities = [];
+    this.encountered = new WeakSet();
+    this.animalRecords = new AnimalRecords(data.animalChunks);
     for (const mob of data?.entities ?? []) {
       const definition = TYPES.get(mob.type);
-      if (!definition || !validPosition(mob)) continue;
+      if (!definition?.companion || !validPosition(mob)) continue;
       const restored = new LivingMob(definition, mob.id, { x: mob.x, y: mob.y, z: mob.z }, mob);
       this.companions.restore(restored,mob.companionCarried);
-      Object.assign(restored,{gear:mob.gear,eggTimer:mob.eggTimer,effect:mob.effect,carried:mob.carried});
-      if (definition === BOOMER && restored.alive) {
-        restored.fuse = Math.max(0, Math.min(29, Math.trunc(mob.fuse) || 0));
-        restored.forcedFuse = Boolean(mob.forcedFuse);
-        restored.swelling = Boolean(mob.swelling);
-        restored.air = mob.air ?? 300;
-        restored.previous = restored.pose();
-      }
       restored.grounded = this.world.isSupported(restored, restored.width / 2);
       this.entities.push(restored);
       this.serial = Math.max(this.serial, mob.id);
     }
+    this.replaceEntities(this.entities);
     this.active = [];
   }
 }

@@ -112,7 +112,7 @@ export class CreativeInventoryUI {
     this.owner.root.classList.toggle('creative-catalog-view', this.catalog);
     this.tabs.hidden = !active; this.area.hidden = !this.catalog; this.destroy.hidden = !active || this.tab !== 'inventory';
     if (!active) return;
-    const categories = CREATIVE_CATEGORIES.filter(([id]) => id !== 'spawn-eggs' || this.model.items(id).length);
+    const categories = this.categories??=CREATIVE_CATEGORIES.filter(([id]) => id !== 'spawn-eggs' || this.model.items(id).length);
     const tabs = [...categories, ['search', 'Search'], ['inventory', 'Player Inventory']];
     const signature = tabs.map(([id]) => id).join(':');
     if (signature !== this.tabsSignature) {
@@ -125,9 +125,15 @@ export class CreativeInventoryUI {
     for (const button of this.tabs.children) { const selected = button.dataset.creativeTab === this.tab; button.setAttribute('aria-selected', String(selected)); button.classList.toggle('active-tab', selected); }
     if (!this.catalog) return;
     this.search.hidden = this.tab !== 'search';
-    const items = this.model.items(this.tab, this.tab === 'search' ? this.search.value : '');
+    const query=this.tab==='search'?this.search.value:'';
+    const key=this.tab+'\u0001'+query;
+    if(this.catalogKey!==key){this.catalogKey=key;this.catalogItems=this.model.items(this.tab,query);}
+    const items=this.catalogItems;
     const max = Math.max(0, Math.ceil(items.length / 9) - 5); this.row = Math.max(0, Math.min(this.row, max));
     this.scroll.max = max; this.scroll.value = this.row; this.scroll.disabled = max === 0;
+    const visibleKey=key+'\u0001'+this.row;
+    if(this.visibleKey===visibleKey)return;
+    this.visibleKey=visibleKey;
     this.cells.forEach((cell, i) => {
       const item = items[this.row * 9 + i]; cell.dataset.catalog = item?.id ?? ''; cell.disabled = false;
       cell.classList.toggle('empty-catalog-slot', !item);

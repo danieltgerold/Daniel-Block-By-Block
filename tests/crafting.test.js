@@ -11,6 +11,9 @@ import { createItemMesh, setItemAppearance } from '../src/item-assets.js';
 import { DroppedItemRenderer } from '../src/dropped-item-renderer.js';
 import { ChatService, LocalPlayerProfile } from '../src/chat.js';
 import { commandCompletions } from '../src/chat-commands.js';
+import { WOOD_FAMILIES } from '../src/wood-families.js';
+import { buildCreativeCatalog } from '../src/creative-categories.js';
+import { useFarmItem } from '../src/farm-use.js';
 const stack = (id, count = 1) => ({ id, count });
 const grid = size => Array(size * size).fill(null);
 const snapshot = i => JSON.stringify({ slots: i.slots, cursor: i.cursor });
@@ -144,4 +147,57 @@ test('closing either grid returns every real input/cursor item or drops overflow
     assert.deepEqual(drops, [stack('pine.log', 3), { id: 'stick', count: 4n }]);
     assert.ok(i.slots.slice(C).every(s => s === null)); assert.equal(i.crafting.output, null); assert.equal(i.crafting.active, false);
   }
+});
+
+test('generic wooden outputs accept all plank families and mixed planks in manual crafting and autofill', () => {
+  const planks = WOOD_FAMILIES.map(([wood]) => wood + '.planks');
+  const recipes = [
+    [2, 'crafting.table', 'crafting.table', ['PP','PP']],
+    [2, 'sticks', 'stick', ['P ','P ']],
+    [3, 'bed.wool', 'white.bed', ['WWW','PPP','   ']],
+    [3, 'chest', 'chest', ['PPP','P P','PPP']],
+    [3, 'wood.pickaxe', 'wood.pickaxe', ['PPP',' S ',' S ']],
+  ];
+  for (const [size, recipeId, result, rows] of recipes) {
+    for (const mix of [...planks.map(id => [id]), planks]) {
+      let plank = 0;
+      const inputs = rows.join('').split('').map(symbol => symbol === 'P' ? mix[plank++ % mix.length]
+        : symbol === 'W' ? 'wool' : symbol === 'S' ? 'stick' : null);
+      const manual = inventory(size);
+      for (const [index,id] of inputs.entries()) if (id) manual.slots[C+index] = stack(id);
+      manual.changed();
+      assert.equal(manual.crafting.output?.id,result,recipeId + ' manual');
+      assert.equal(manual.crafting.take({destination:'inventory'}),1);
+
+      const book = inventory(size);
+      inputs.filter(Boolean).forEach((id,index)=>{ book.slots[index] = stack(id); });
+      assert.ok(book.crafting.fill(recipeId).ok,recipeId + ' autofill');
+      assert.equal(book.crafting.output?.id,result);
+      assert.equal(book.crafting.take({destination:'inventory'}),1);
+    }
+  }
+  const missing = inventory();
+  missing.slots[0] = stack('pine.planks',3);
+  assert.equal(missing.crafting.fill('crafting.table').ok,false);
+  assert.deepEqual(missing.crafting.ghost().map(s=>[s.id,s.missing]),
+    [['pine.planks',false],['pine.planks',false],['pine.planks',false],['pine.planks',true]]);
+});
+
+test('chests are discoverable and stripped wood remains loadable without obtaining new stripped blocks', () => {
+  const catalog = buildCreativeCatalog(ITEMS.values());
+  assert.ok(catalog.lists.get('functional').some(i=>i.id==='chest' && i.icon));
+  assert.ok(catalog.lists.get('search').some(i=>i.id==='chest'));
+  for (const [wood] of WOOD_FAMILIES) {
+    assert.ok(ITEMS.has(wood+'.stripped.log'));
+    assert.equal(catalog.lists.get('search').some(i=>i.id.startsWith(wood+'.stripped.')),false);
+    assert.equal(RECIPES.forGrid(3).some(r=>r.id.includes('.stripped.')),false);
+    assert.equal(commandCompletions('/give '+wood+'.stripped').length,0);
+  }
+  const world = new VoxelWorld();
+  const controller = new MovementController(world);
+  world.setBlock(1,4,1,'pine.log',{axis:'x'});
+  controller.inventory.slots[0] = stack('wood.axe');
+  assert.equal(useFarmItem(controller,{x:1,y:4,z:1},{slot:0,item:ITEMS.get('wood.axe')},0).handled,false);
+  assert.equal(world.blockIdAt(1,4,1),'pine.log');
+  assert.deepEqual(world.blockStateAt(1,4,1),{axis:'x'});
 });

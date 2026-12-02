@@ -24,7 +24,7 @@ function withinAttack(mob, player) {
   });
 }
 export function zombieSpawnLight(world, x, y, z, random = world.random) {
-  if (!world.light.settled) return false;
+  if (!world.light.readyAt(x, z)) return false;
   const [sky, block] = world.light.levels(x, y, z);
   return block === 0 && sky <= Math.floor(random() * 32)
     && Math.max(0, sky - nightSkyLoss(world.clock.phase)) <= Math.floor(random() * 8);

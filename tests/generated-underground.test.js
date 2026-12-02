@@ -7,6 +7,7 @@ import { VoxelWorld } from '../src/voxel-world.js';
 import { MovementController } from '../src/movement.js';
 import { buildChunkMesh } from '../src/voxel-mesh.js';
 import { buildWaterMesh } from '../src/fluid-mesh.js';
+import { CaveAmbience, isInsideGeneratedCave } from '../src/cave-ambience.js';
 
 const place=()=>new VoxelWorld({type:'generated',seed:'Templecraft'});
 const walk=(controller,yaw,ticks)=>{
@@ -38,8 +39,18 @@ test('walk-in cave uses the same cutouts for collision, mining and both mesh det
   const world=place(),player=new MovementController(world);
   world.doMobSpawning=false;
   player.teleport({x:-342.5,y:79,z:-363.5});
+  const ambience = new CaveAmbience(() => 0);
+  const entrance = player.eyePosition();
+  assert.equal(isInsideGeneratedCave(world,entrance),false);
+  assert.equal(ambience.update(30,world,entrance),false);
   walk(player,0,150);
   assert.ok(player.player.y<68 && player.player.z<-372);
+  const inside = player.eyePosition();
+  assert.equal(isInsideGeneratedCave(world,inside),true);
+  assert.equal(ambience.update(15,world,inside),false);
+  assert.equal(ambience.update(1,world,inside),true);
+  assert.equal(ambience.update(10,world,inside),false);
+  assert.equal(ambience.update(60,world,entrance),false);
   assert.ok(!world.intersectsPlayer(player.player));
   assert.equal(world.blockIdAt(-343,0,-379),'bedrock');
   const {x,y,z}=player.player;

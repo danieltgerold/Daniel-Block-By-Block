@@ -68,8 +68,10 @@ test('passive spawns exclude night and zombie spawns exclude torchlight', () => 
   const world = new VoxelWorld({random:() => ((seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32)});
   const at = world.findSpawn();
   world.clock.set('18000');
-  world.mobs.spawnPass(at);
-  assert.ok(world.mobs.entities.some(mob => mob.definition.id === 'zombie'));
+  world.getPlayers = () => [at];
+  world.mobs.tickCount = 399;
+  for (let i=0; i<9; i++) world.mobs.tick();
+  assert.ok(world.mobs.entities.some(mob => !mob.definition.passive));
   assert.ok(world.mobs.entities.every(mob => !mob.definition.passive));
   world.clock.set('25000');
   world.mobs.spawnPass(at);

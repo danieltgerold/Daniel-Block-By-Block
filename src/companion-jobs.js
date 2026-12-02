@@ -30,6 +30,13 @@ const requestedWork = order => order.tasks ? order.tasks.map(workText).join(' an
 const progressRows = job => job.tasks?.map(({id,intent,quantity,done},i) => ({ id,intent,quantity,done:i === job.taskIndex ? job.done : done ?? 0 }));
 const progressText = job => progressRows(job)?.map(task => `${task.done} of ${workText(task)}`).join(' and ') ?? `${job.done} of ${workText(job)}`;
 const isExchange = offer => offer?.intent === 'trade' || offer?.intent === 'drop';
+const savedJobFields = ['intent','id','quantity','done','goal','origin','meeting','mode','pileId','taskIndex',
+  'deadline','result','reason','byHand','waitForPlan','needsTool','askedForTool','keepLoan','cargo','loan','payment'];
+const savedPosition = value => value && [value.x,value.y,value.z].every(Number.isFinite);
+const workIsValid = work => work && ['gather','break','pickup'].includes(work.intent)
+  && (work.intent==='break' ? BLOCK_TYPES.has(work.id) : ITEMS.has(work.id)||work.id==='wood')
+  && Number.isSafeInteger(work.quantity) && work.quantity>0 && Number.isSafeInteger(work.done) && work.done>=0;
+const savedAim = block => block ? {...at(block),id:block.id,state:block.state} : null;
 const matchingDrops = (j,id) => j.id === 'wood' ? logId(id) : j.id === id;
 export const isCompanion = mob => Boolean(mob?.definition?.companion);
 
@@ -599,12 +606,36 @@ export class CompanionJobs {
   snapshot(mob) {
     if (!isCompanion(mob)) return undefined;
     const s = this.state(mob), j = s.job;
-    return { gifts:s.gifts, recovery:[...s.recovery,...(j?.cargo ?? []),j?.loan,j?.payment].filter(Boolean) };
+    const job=j ? Object.fromEntries(savedJobFields.filter(key=>Object.hasOwn(j,key)).map(key=>[key,j[key]])) : null;
+    if(job){
+      job.aimed=savedAim(j.aimed);
+      if(j.tasks)job.tasks=j.tasks.map(({id,intent,quantity,done,aimed})=>({id,intent,quantity,done,aimed:savedAim(aimed)}));
+    }
+    return structuredClone({gifts:s.gifts,recovery:s.recovery,job,behavior:s.behavior,
+      trust:s.trust,anger:s.anger,calmAt:s.calmAt,freeUsed:s.freeUsed});
   }
   restore(mob, data) {
     if (!isCompanion(mob) || !data) return;
-    const valid = stacks => Array.isArray(stacks) ? stacks.filter(s => ITEMS.has(s?.id) && Number.isSafeInteger(s.count) && s.count > 0) : [];
-    Object.assign(this.state(mob),{ gifts:valid(data.gifts),recovery:valid(data.recovery) });
+    const valid = stacks => Array.isArray(stacks) ? stacks.filter(s => ITEMS.has(s?.id) && Number.isSafeInteger(s.count) && s.count > 0).map(stack=>({...stack})) : [];
+    const s=this.state(mob), j=data.job;
+    Object.assign(s,{gifts:valid(data.gifts),recovery:valid(data.recovery),
+      behavior:['wander','stay','follow'].includes(data.behavior)?data.behavior:'wander',
+      trust:Number.isFinite(data.trust)?data.trust:0, anger:Number.isFinite(data.anger)?data.anger:0,
+      calmAt:Number.isFinite(data.calmAt)?data.calmAt:0, freeUsed:data.freeUsed===true});
+    if (!j) return;
+    const tasksValid=j.tasks===undefined || Array.isArray(j.tasks) && j.tasks.every(workIsValid)
+      && Number.isSafeInteger(j.taskIndex) && j.taskIndex>=0 && j.taskIndex<j.tasks.length;
+    if (!workIsValid(j) || !tasksValid || !['work','return','ready'].includes(j.goal)
+      || !savedPosition(j.origin) || !savedPosition(j.meeting)) {
+      s.recovery.push(...valid(j.cargo),...valid([j.loan,j.payment]));
+      return;
+    }
+    const job=Object.fromEntries(savedJobFields.filter(key=>Object.hasOwn(j,key)).map(key=>[key,j[key]]));
+    Object.assign(job,{cargo:valid(j.cargo),loan:valid([j.loan])[0]??null,payment:valid([j.payment])[0]??null,
+      aimed:savedPosition(j.aimed)?j.aimed:null,target:null,index:0,progress:0,wait:0,
+      deadline:Number.isSafeInteger(j.deadline)?j.deadline:this.world.mobs.tickCount+WORK_LIMIT});
+    if(j.tasks)job.tasks=j.tasks.map(({id,intent,quantity,done,aimed})=>({id,intent,quantity,done,aimed}));
+    s.job=job;
   }
   collect(mob, itemId = null) {
     const s = this.state(mob), j = s.job, c = this.controller;
@@ -652,7 +683,7 @@ export class CompanionJobs {
       j.tasks[j.taskIndex].done = j.done;
       if (j.taskIndex < j.tasks.length - 1) {
         const next = j.tasks[++j.taskIndex];
-        Object.assign(j,{ id:next.id,quantity:next.quantity,candidates:next.candidates,provider:null,byHand:false,done:0,index:0,
+        Object.assign(j,{ id:next.id,quantity:next.quantity,aimed:next.aimed,candidates:next.candidates,provider:null,byHand:false,done:0,index:0,
           progress:0,wait:0,waitForPlan:false,needsTool:false,askedForTool:false,target:null,deadline:this.world.mobs.tickCount+WORK_LIMIT });
         mob.path.length = 0;
         mob.companionRoute = null;
@@ -689,6 +720,12 @@ export class CompanionJobs {
       j.target = piles.sort((a,b) => Number(b.id === j.pileId)-Number(a.id === j.pileId) || distance(mob,a)-distance(mob,b))[0] ?? null;
     } else {
       let next;
+      if (!j.candidates) {
+        if (j.aimed) {
+          const block=this.world.blockAt(j.aimed.x,j.aimed.y,j.aimed.z);
+          j.candidates=sameBreakingTarget(j.aimed,block)?nearbyTargets(this.world,{...j,aimed:block},mob):[];
+        } else j.candidates=nearbyTargets(this.world,j,mob);
+      }
       j.provider ??= providerCheck(j);
       while ((next = j.candidates[j.index++])) {
         const current = this.world.blockAt(next.x,next.y,next.z);

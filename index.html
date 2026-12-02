@@ -47,10 +47,30 @@
       <section class="esc-panel" data-title-view="delete" aria-labelledby="delete-world-title" hidden>
         <h1 id="delete-world-title" tabindex="-1">Delete World?</h1>
         <p>Delete <strong id="delete-world-name" class="world-slot-name"></strong> from this device?</p>
+        <p id="delete-hosted-note" hidden></p>
         <p id="delete-world-status" class="esc-status" role="status"></p>
         <div class="esc-grid esc-footer">
           <button id="confirm-world-delete" type="button" class="esc-button">Delete World</button>
+          <button id="offer-local-world-delete" type="button" class="esc-button" hidden>Delete Local Copy</button>
           <button type="button" class="esc-button is-primary" data-title-page="worlds">Cancel</button>
+        </div>
+      </section>
+      <section class="esc-panel" data-title-view="local-delete" aria-labelledby="local-world-delete-title" hidden>
+        <h1 id="local-world-delete-title" tabindex="-1">Delete Local Copy?</h1>
+        <p>Delete <strong id="local-delete-world-name" class="world-slot-name"></strong> from this device? The hosted copy could not be removed with the available profile.</p>
+        <p id="local-delete-status" class="esc-status" role="status"></p>
+        <div class="esc-grid esc-footer">
+          <button id="confirm-local-world-delete" type="button" class="esc-button">Delete Local Copy</button>
+          <button type="button" class="esc-button is-primary" data-title-page="worlds">Cancel</button>
+        </div>
+      </section>
+      <section class="esc-panel" data-title-view="end-hosting" aria-labelledby="end-hosting-title" hidden>
+        <h1 id="end-hosting-title" tabindex="-1">World Is Being Hosted</h1>
+        <p><strong id="end-hosting-world-name" class="world-slot-name"></strong> is open in another tab. Ending hosting saves everyone’s changes and disconnects the guests.</p>
+        <p id="end-hosting-status" class="esc-status" role="status"></p>
+        <div class="esc-grid esc-footer">
+          <button id="confirm-end-hosting" type="button" class="esc-button is-primary">End Hosting &amp; Play Solo</button>
+          <button type="button" class="esc-button" data-title-page="worlds">Cancel</button>
         </div>
       </section>
       <section class="esc-panel" data-title-view="create" aria-labelledby="create-world-title" hidden>
@@ -288,6 +308,10 @@
             <button id="furnace-book-toggle" type="button">Recipe book</button>
           </div>
         </div>
+        <section id="chest-area" class="chest-area" aria-labelledby="chest-label" hidden>
+          <h2 id="chest-label">Chest</h2>
+          <div id="chest-slots" class="slot-grid" aria-label="Chest slots"></div>
+        </section>
         <div id="inventory-main" class="slot-grid" aria-label="Main inventory"></div>
         <div id="inventory-hotbar" class="slot-grid inventory-hotbar" aria-label="Hotbar"></div>
         </div></div>

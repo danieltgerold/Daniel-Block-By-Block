@@ -32,9 +32,7 @@ const farmCalls = {
 };
 const pigHurt = ['pig_hurt_1','pig_hurt_2','pig_hurt_3'];
 const click = 'click_001';
-const clipNames = new Set([click,...Object.values(foley).flat(),...Object.values(steps).flat(),
-  ...Object.values(punches).flat(),...Object.values(farmCalls).flat(),...pigHurt,
-  ...Object.values(mobSamples).flatMap(events => Object.values(events).flat()),...Object.values(actionSamples).flat()]);
+const commonClips=[click,...foley.grass.slice(0,2),foley.wood[0],foley.stone[0],foley.snow[0],'mud02'];
 
 const sounds = {
   'ui.click': [noise(2800,1300,.024,.20),tone(580,245,.028,.13)],
@@ -71,6 +69,12 @@ const sounds = {
   'explosion.blast': [noise(1400,70,.55,.48,'lowpass'),tone(80,37,.52,.21,'sine')],
 };
 const variations = {
+  'ambient.cave': [
+    [tone(84,47,2.3,.13,'sine'),tone(125,59,1.6,.065,'sine'),noise(420,130,.94,.14,'lowpass')],
+    [tone(172,97,1.8,.085,'sine'),tone(258,73,2.55,.065,'sine'),noise(980,260,.88,.14)],
+    [noise(1100,170,.98,.20),tone(57,41,2.0,.11,'sine'),tone(217,185,1.25,.048,'sine')],
+    [tone(109,74,2.8,.11,'sine'),tone(160,106,1.95,.065,'sine'),noise(510,86,.97,.13)],
+  ],
   'melee.weak': [[noise(850,300,.065,.16)],[noise(1250,490,.085,.135),tone(128,79,.06,.07)],
     [noise(975,380,.074,.15),tone(190,106,.055,.075)]],
   'item.pickup': [sounds['item.pickup'],[tone(890,1300,.062,.16),noise(3300,2100,.028,.08)],
@@ -128,6 +132,7 @@ export class ImpactAudio {
     this.voices = 0;
     this.clips = new Map();
     this.variants = new Map();
+    this.requested=new Set();this.waiting=[];this.loading=0;
   }
   unlock() {
     if (this.context?.state === 'running') return;
@@ -142,19 +147,34 @@ export class ImpactAudio {
         this.noise = context.createBuffer(1,context.sampleRate,context.sampleRate);
         const data = this.noise.getChannelData(0);
         for (let i=0;i<data.length;i++) data[i] = Math.random() * 2 - 1;
-        for (const file of clipNames) {
-          const url = file.endsWith('.wav')
-            ? new URL(`./assets/audio/foley/${file.slice(0,-4)}.wav`,import.meta.url)
-            : new URL(`./assets/audio/foley/${file}.ogg`,import.meta.url);
-          fetch(url)
-            .then(response => response.ok ? response.arrayBuffer() : Promise.reject())
-            .then(bytes => context.decodeAudioData(bytes))
-            .then(buffer => this.clips.set(file,buffer))
-            .catch(() => {});
-        }
+        this.requestClips(commonClips);
       }
       if (this.context.state === 'suspended') this.context.resume().catch(() => {});
     } catch { /* Keep play available when the device has no audio output. */ }
+  }
+  requestClips(files) {
+    if(!files||!this.context?.decodeAudioData)return;
+    for(const file of files)if(!this.clips.has(file)&&!this.requested.has(file)){
+      this.requested.add(file);
+      this.waiting.push(file);
+    }
+    this.loadClips();
+  }
+
+  loadClips() {
+    while(this.loading<3&&this.waiting.length){
+      const file=this.waiting.shift(),context=this.context;
+      const url=file.endsWith('.wav')
+        ?new URL(`./assets/audio/foley/${file.slice(0,-4)}.wav`,import.meta.url)
+        :new URL(`./assets/audio/foley/${file}.ogg`,import.meta.url);
+      this.loading++;
+      fetch(url)
+        .then(response=>{if(!response.ok)throw new Error('Sound unavailable');return response.arrayBuffer();})
+        .then(bytes=>context.decodeAudioData(bytes))
+        .then(buffer=>this.clips.set(file,buffer))
+        .catch(()=>{})
+        .finally(()=>{this.loading--;this.loadClips();});
+    }
   }
   setVolume(value) {
     this.volume = value;
@@ -229,6 +249,7 @@ export class ImpactAudio {
   }
   sample(pool, gain, pan, level, pitch, spread) {
     if (!pool) return false;
+    this.requestClips(pool);
     const name = this.nextVariant(pool,true);
     const buffer = this.clips.get(name);
     if (!buffer) return false;
@@ -244,6 +265,7 @@ export class ImpactAudio {
     }
     const level = materialLevel[action] ?? 1;
     const files = foley[material];
+    if(action==='step'||action==='land'||action==='break')this.requestClips(files);
     const clip = files && this.clips.get(files[Math.floor(Math.random()*files.length)]);
     const playClip = clip && (action === 'step' || action === 'land' || action === 'break');
     if (playClip) this.voice({ buffer:clip, duration:clip.duration, volume:.32 },gain*level,pan,action === 'break' ? .89 : 1);

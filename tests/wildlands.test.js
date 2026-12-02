@@ -9,6 +9,7 @@ import { difficultyDamage, regionalSpecial } from '../src/difficulty.js';
 import { ITEMS, OFFHAND } from '../src/inventory.js';
 import { RECIPES } from '../src/recipes.js';
 import { advanceSapling } from '../src/tree-growth.js';
+import { tickHazards } from '../src/living-effects.js';
 
 const at = (x,y,z) => ({x,y,z});
 const cell = (world,x,y,z) => world.blockAt(x,y,z);
@@ -63,7 +64,7 @@ test('pearls spend one item, reject repeat during cooldown, and deal fixed damag
 test('wildland recipes require matching materials and produce the registered outputs', () => {
   const recipes = [
     ['birch.trapdoor',['birch.planks','birch.planks','birch.planks','birch.planks','birch.planks','birch.planks'],2],
-    ['dark.oak.hanging.sign',['chain',null,'chain',...Array(6).fill('dark.oak.stripped.log')],6],
+    ['dark.oak.hanging.sign',['chain',null,'chain',...Array(6).fill('dark.oak.log')],6],
     ['jungle.planks',['jungle.stripped.wood'],4],['pumpkin.pie',['pumpkin','sugar','egg'],1],
     ['packed.ice',Array(9).fill('ice'),1],['blue.ice',Array(9).fill('packed.ice'),1],
   ];
@@ -108,4 +109,43 @@ test('giant pine decorates the planting area and cactus grows on sand', () => {
   }
   assert.equal(world.blockIdAt(10,5,0),'cactus');
   assert.equal(ITEMS.has('birch.button'),false);
+});
+
+test('natural and planted cacti prick on contact and natural cacti destroy dropped items', () => {
+  const world = new VoxelWorld({type:'generated',seed:'Templecraft'});
+  const x = -2036, y = 73, z = -2037;
+  assert.equal(world.blockIdAt(x,y,z),'cactus');
+  assert.equal(world.cactusCount,0);
+  const entity = { x:x-.25, y, z:z+.5 };
+  const bounds = { min:at(x-.5,y,z+.25), max:at(x+1/16,y+.75,z+.75) };
+  const damage = [];
+  const hit = (...args) => damage.push(args);
+  tickHazards(world,entity,bounds,hit);
+  tickHazards(world,entity,bounds,hit,{immune:true});
+  assert.deepEqual(damage,[[1,'cactus']]);
+  const controller = new MovementController(world);
+  controller.drops.spawn('stick',1,at(x+.5,y+15/16,z+.5),{velocity:{y:-.08}});
+  controller.drops.step(null,{pickup:false});
+  assert.equal(controller.drops.piles.some(pile=>pile.item==='stick'),false);
+  world.setBlock(x,y,z,false);
+  tickHazards(world,entity,bounds,hit);
+  assert.deepEqual(damage,[[1,'cactus']]);
+  assert.equal(world.cactusCount,0);
+  world.setBlock(x,y,z,'cactus',{age:1});
+  tickHazards(world,entity,bounds,hit);
+  assert.deepEqual(damage,[[1,'cactus'],[1,'cactus']]);
+});
+
+test('a player-placed cactus pricks in superflat and stops after breaking', () => {
+  const world = new VoxelWorld();
+  world.setBlock(0,3,0,'sand');
+  world.setBlock(0,4,0,'cactus');
+  const entity = at(-.25,4,.5), damage = [];
+  const bounds = { min:at(-.5,4,.25), max:at(1/16,4.75,.75) };
+  const hit = (...args) => damage.push(args);
+  tickHazards(world,entity,bounds,hit);
+  world.setBlock(0,4,0,false);
+  tickHazards(world,entity,bounds,hit);
+  assert.deepEqual(damage,[[1,'cactus']]);
+  assert.equal(world.cactusCount,0);
 });

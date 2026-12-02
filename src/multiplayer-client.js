@@ -5,10 +5,12 @@ import { MovementPrediction } from './multiplayer-movement.js';
 import { SnapshotTimeline } from './snapshot-timeline.js';
 import { animatePlayerModel, createPlayerModel, syncEquipment } from './player-visuals.js';
 import { interpolatePlayerAnimation } from './player-animation.js';
-import { shadeEntity } from './daylight-material.js';
+import { disposeOwnedEntityMaterial, shadeEntity } from './daylight-material.js';
 import { SERVER_ID } from './chat.js';
 import { createNameTag } from './entity-name-tag.js';
 import { BoatSystem } from './boats.js';
+import { EntityVisibility } from './entity-visibility.js';
+import { ChestView } from './chests.js';
 
 const credentialKey = 'templecraft.online-profile.v1';
 const maxBacklog = 12;
@@ -42,10 +44,12 @@ function applyTerrain(world, batches) {
 
 export class MultiplayerService {
   constructor(storage) {this.storage=storage;}
+  storedCredential() {
+    try { return this.credential ?? this.storage?.getItem(credentialKey); }
+    catch { return this.credential; }
+  }
   async profile() {
-    if(!this.credential) {
-      try {this.credential=this.storage?.getItem(credentialKey);} catch {}
-    }
+    this.credential ??= this.storedCredential();
     if(this.credential)return this.credential;
     this.registration??=this.request('profile',{},null).then(({token})=>{
       this.credential=token;
@@ -104,7 +108,11 @@ class MultiplayerChannel {
         const packet=JSON.parse(event.data);
         if(packet.type==='terminal'){
           clearTimeout(timer);
-          if(!ready){this.close();reject(Object.assign(new Error(packet.error),{terminal:true}));}
+          if(!ready){
+            if(packet.code!=='owner-absent'||!this.live)this.close();
+            else socket.close();
+            reject(Object.assign(new Error(packet.error),{terminal:packet.code!=='owner-absent',code:packet.code}));
+          }
           else this.terminate(packet.error);
           return;
         }
@@ -133,6 +141,7 @@ class MultiplayerChannel {
         this.rev=0;this.lastTick=packet.tick;
         Object.assign(this,{id:packet.id,role:packet.role,name:packet.name,key:packet.key});
         this.attempt=0;
+        if(this.live)this.send({type:'entered'});
         if(this.hidden)this.mode('background');
         break;
       case 'roster':
@@ -184,7 +193,7 @@ class MultiplayerChannel {
         await this.service.request('join',{key:this.key,name:this.profileName,version:MULTIPLAYER_PROTOCOL});
         if(!this.closed)await this.open();
       } catch(error) {
-        if(error.terminal||error.code)this.terminate(error.message);
+        if(error.terminal||error.code&&error.code!=='owner-absent')this.terminate(error.message);
         else this.attempt=(this.attempt??0)+1;
       } finally {
         this.dialing=false;
@@ -232,9 +241,10 @@ class MultiplayerChannel {
     this.renderBoats=new BoatSystem(world);
     this.prediction=new MovementPrediction(controller);
     this.live=true;
+    this.send({type:'entered'});
     this.onDisconnect=onClose;this.onReconnect=onReconnect;
     const inventory=controller.inventory;
-    const invoke=(method,...args)=>this.send({type:'inventory',method,args});
+    const invoke=(method,...args)=>this.send({type:'inventory',method,args,chestToken:inventory.chest?.token});
     for(const method of ['click','drag','shift','shiftMatching','collect','swap','drop','dropCursor','takeFurnaceOutputTo'])
       inventory[method]=(...args)=>invoke(method,...args);
     const select=inventory.select.bind(inventory);
@@ -251,6 +261,7 @@ class MultiplayerChannel {
       const fresh=packet!==initial;
       if(fresh){
         onResync();
+        this.pendingChestState = null;
         world.load({...packet.world,edits:[]});
         applyTerrain(world,[packet]);
         const onTeleport=controller.onTeleport;
@@ -271,16 +282,23 @@ class MultiplayerChannel {
     this.applyEvents=packet=>{
       if(packet.type==='chat')chatUI.service.deliver({...packet,senderId:packet.senderName==='server'?SERVER_ID:packet.senderId});
       if(packet.type==='openInventory'){
-        if(packet.furnace)chatUI.openFurnace(world.furnaceAt(packet.furnace.x,packet.furnace.y,packet.furnace.z));
+        if (packet.chest) {
+          const next = this.pendingChestState?.token===packet.chest.token ? this.pendingChestState : packet.chest;
+          const chest = ChestView.fromSlots(next.slots);
+          chest.token = packet.chest.token;
+          if (next===this.pendingChestState) this.pendingChestState=null;
+          chatUI.openChest(chest);
+        } else if(packet.furnace)chatUI.openFurnace(world.furnaceAt(packet.furnace.x,packet.furnace.y,packet.furnace.z));
         else chatUI.openInventory(packet.size);
       }
+      if (packet.type==='closeChest' && inventory.chest?.token===packet.token) chatUI.closeInventory();
       if(packet.type==='openSign')onSign(packet.at);
     };
 
     this.applyChanges=packet=>{
       if(packet.settings){
         const {gameMode,...settings}=packet.settings;
-        const reopen=controller.gameMode!==gameMode&&inventoryUI.isOpen&&inventory.crafting.size===2&&!inventory.furnace;
+        const reopen=controller.gameMode!==gameMode&&inventoryUI.isOpen&&inventory.crafting.size===2&&!inventory.furnace&&!inventory.chest;
         if(controller.gameMode!==gameMode)controller.setGameMode(gameMode);
         const changed=Object.fromEntries(Object.entries(settings).filter(([key,value])=>controller.settings[key]!==value));
         controller.configureSettings(changed,{confirmed:true});
@@ -310,6 +328,10 @@ class MultiplayerChannel {
         inventory.changed();
       }
       if(packet.furnace&&inventory.furnace){Object.assign(inventory.furnace,packet.furnace);inventory.changed();}
+      if (packet.chest) {
+        if (inventory.chest?.token === packet.chest.token) inventory.chest.update(packet.chest.slots);
+        else this.pendingChestState = packet.chest;
+      }
       if(packet.rules){Object.assign(world,packet.rules);onWorld();}
       for(const {sound,at,detail} of packet.events??[])onSound(sound,at,detail);
       for(const [id,selected,slots] of packet.equipment??[])
@@ -394,14 +416,31 @@ class MultiplayerChannel {
   visualOffset(now) {return this.prediction.visualOffset(now);}
 }
 
+const remoteVisibility = { bounds:{radius:2.2,offset:{y:1}}, detail:{distance:64,hysteresis:5} };
+const emptyEquipment = { slots:[] };
+
 class RemotePlayers {
-  constructor(scene,world) {Object.assign(this,{scene,world});this.entries=new Map();}
+  constructor(scene,world) {
+    Object.assign(this,{scene,world});
+    this.entries=new Map();
+    this.visibility=new EntityVisibility();
+  }
+  removeTag(entry) {
+    entry.tag.removeFromParent();
+    entry.tag.material.map.dispose();
+    entry.tag.material.dispose();
+  }
   remove(id) {
     const entry=this.entries.get(id);
     if(!entry)return;
-    this.scene.remove(entry.model);
-    entry.tag.material.map.dispose();
-    entry.tag.material.dispose();
+    if(entry.model){
+      this.removeTag(entry);
+      this.scene.remove(entry.model);
+      for(const {geometry,material} of entry.owned){
+        geometry.dispose();
+        disposeOwnedEntityMaterial(material);
+      }
+    }
     this.entries.delete(id);
   }
   prune(players) {
@@ -415,35 +454,56 @@ class RemotePlayers {
       const name=names.get(player.id);
       let entry=this.entries.get(player.id);
       if(!entry){
-        const model=createPlayerModel(),tag=createNameTag(name,1.875,document);
-        this.scene.add(model);model.add(tag);
-        this.entries.set(player.id,entry={model,tag,name,next:player});
+        this.entries.set(player.id,entry={name,position:{}});
       }
-      if(entry.name!==name){
-        entry.tag.removeFromParent();
-        entry.tag.material.map.dispose();entry.tag.material.dispose();
-        entry.tag=createNameTag(name,1.875,document);
-        entry.model.add(entry.tag);entry.name=name;
-      }
+      entry.name=name;
       entry.equipment=equipment.get(player.id);
       entry.previous=before.get(player.id)??player;entry.next=player;
     }
   }
-  render(alpha) {
-    for(const {model,tag,previous,next,equipment} of this.entries.values()){
-      const position={...next,x:mix(previous.x,next.x,alpha),y:mix(previous.y,next.y,alpha),z:mix(previous.z,next.z,alpha)};
+  render(alpha,camera,animationStep) {
+    this.visibility.beginFrame(camera);
+    for(const entry of this.entries.values()){
+      const {next,previous,position,equipment}=entry;
+      position.x=mix(previous.x,next.x,alpha);
+      position.y=mix(previous.y,next.y,alpha);
+      position.z=mix(previous.z,next.z,alpha);
+      position.size=next.size;
+      this.visibility.evaluate(position,remoteVisibility,entry,Math.max(1,next.size));
+      if(!entry.visible||next.dead){
+        if(entry.model)entry.model.visible=false;
+        continue;
+      }
+      if(!entry.model){
+        const model=entry.model=createPlayerModel();
+        entry.owned=[...Object.values(model.userData.parts),...model.userData.faceDetails]
+          .map(({geometry,material})=>({geometry,material}));
+        this.scene.add(model);
+      }
+      const {model}=entry;
+      if(!entry.tag||entry.tagName!==entry.name){
+        if(entry.tag)this.removeTag(entry);
+        entry.tag=createNameTag(entry.name,1.875,document);
+        model.add(entry.tag);
+        entry.tagName=entry.name;
+      }
+      model.visible=true;
+      if(!this.visibility.updateCosmetics(entry,animationStep)){
+        model.position.set(position.x,position.y+entry.poseOffset,position.z);
+        continue;
+      }
       const pose=interpolatePlayerAnimation(previous.animation,next.animation,alpha);
-      const inventory=equipment??{slots:[]};
+      const inventory=equipment??emptyEquipment;
       pose.seated=next.seated;
       animatePlayerModel(model,position,pose,1,inventory);
+      entry.poseOffset=model.position.y-position.y;
       syncEquipment(model,inventory,pose);
       shadeEntity(model,this.world,{...position,y:position.y+(next.eyeOffset??1.62)});
-      tag.position.y=2.075-(pose.crouch??0)*.246;
-      model.visible=!next.dead;
+      entry.tag.position.y=2.075-(pose.crouch??0)*.246;
     }
   }
   hitboxEntries() {
-    return [...this.entries].filter(([,e])=>e.model.visible).map(([id,{model,next}])=>({id:'remote:'+id,
+    return [...this.entries].filter(([,e])=>e.model?.visible).map(([id,{model,next}])=>({id:'remote:'+id,
       x:model.position.x,y:model.position.y,z:model.position.z,size:next.size,crouching:next.crouching}));
   }
   dispose() {for(const id of this.entries.keys())this.remove(id);}

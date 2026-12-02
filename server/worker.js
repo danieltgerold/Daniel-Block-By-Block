@@ -10,6 +10,8 @@ const reply = (data, status = 200) => Response.json(data, { status });
 const fail = (error, status = 400, code) => reply({ error,code }, status);
 const incompatible='This game client is outdated. Refresh Templecraft and try again.';
 const packetLimit=96*1024;
+const ownerGraceMs=15_000;
+const ownerAbsent='The owner needs to be in this world before you can join';
 const room = (env, name) => env.HOSTED_WORLD.getByName(name);
 const directory = (env, name) => env.DIRECTORY.getByName(name);
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -78,6 +80,16 @@ export default {
         if (!localIdPattern.test(worldId ?? '') || !normalizeWorldKey(key)) return fail('Invalid hosted world.');
         return reply(await room(env, id + ':' + worldId).end(id, normalizeWorldKey(key)));
       }
+      if (path === 'recover' && request.method === 'POST') {
+        const {worldId,revision,endActive=false}=await readBody(request,1024);
+        if (!localIdPattern.test(worldId??'') || !Number.isSafeInteger(revision) || revision<0 || typeof endActive!=='boolean') return fail('Invalid hosted world.');
+        return reply(await room(env,id+':'+worldId).recover(id,revision,endActive));
+      }
+      if (path === 'delete' && request.method === 'POST') {
+        const { worldId } = await readBody(request, 1024);
+        if (!localIdPattern.test(worldId ?? '')) return fail('Invalid hosted world.');
+        return reply(await room(env, id + ':' + worldId).remove(id, worldId));
+      }
       if ((path === 'join' && request.method === 'POST') || (path === 'socket' && upgrade)) {
         const data = upgrade ? { key: url.searchParams.get('key'), name: url.searchParams.get('name'),rename:url.searchParams.get('rename')==='1' } : await readBody(request, 1024);
         if(!upgrade && data.version!==MULTIPLAYER_PROTOCOL)return fail(incompatible,426,'outdated');
@@ -128,6 +140,11 @@ export class Directory extends DurableObject {
   }
   release(key) { return this.ctx.storage.delete(key); }
   end(key) { return this.ctx.storage.put(key,{ended:Date.now()}); }
+  revoke(key, ownerWorld) {
+    return this.ctx.storage.transaction(async storage => {
+      if (await storage.get(key) === ownerWorld) await storage.put(key, { ended:Date.now() });
+    });
+  }
 }
 
 export class HostedWorld extends DurableObject {
@@ -137,6 +154,8 @@ export class HostedWorld extends DurableObject {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       this.state = await this.readCheckpoint();
+      this.ownerDeadline=await ctx.storage.get('ownerDeadline');
+      this.abandonedThrough=await ctx.storage.get('abandonedThrough')??-1;
       if (!this.state?.active) return;
       for (const socket of ctx.getWebSockets()) {
         const profile = socket.deserializeAttachment();
@@ -144,12 +163,14 @@ export class HostedWorld extends DurableObject {
           this.terminal(socket,'outdated',incompatible);
           continue;
         }
-        try { this.attach(socket,profile); }
+        try { this.attach(socket,profile,true); }
         catch(error) { this.terminal(socket,error.code??'ended',error.message); }
       }
     });
   }
   async readCheckpoint() {
+    this.deleted = await this.ctx.storage.get('deleted');
+    if (this.deleted) return null;
     const parts=await this.ctx.storage.get('parts');
     if(!parts)return this.ctx.storage.get('world');
     const keys=Array.from({length:parts},(_,i)=>'world:'+i);
@@ -169,6 +190,8 @@ export class HostedWorld extends DurableObject {
     });
   }
   find(id, revision) {
+    if (this.deleted || this.deletion) throw new Error('This hosted world was deleted.');
+    if (this.ending || revision<=this.abandonedThrough) throw new Error('This hosting attempt has already ended.');
     if (!this.state) return null;
     if (id !== this.state.owner) throw new Error('Only the owner can host this world.');
     if (this.state.active) {
@@ -190,20 +213,26 @@ export class HostedWorld extends DurableObject {
     const simulation = new HostedSimulation(next);
     await this.writeCheckpoint(next);
     this.state = next;
+    this.setOwnerDeadline(null);
     this.simulation = simulation;
     this.simulation.onModeration = () => this.scheduleCheckpoint();
     return { key };
   }
-  joinable(id, key) {
+  ownerInWorld() {
+    return this.ownerSocket?.readyState===1 && this.sockets.get(this.ownerSocket)?.entered===true;
+  }
+  joinable(id, key, restoring=false) {
     const result=(code,error)=>({code,error});
-    if(!this.state?.active||key!==this.state.key)return result('ended','The owner saved and ended this session.');
+    if(this.ending||!this.state?.active||key!==this.state.key||this.ownerDeadline&&Date.now()>=this.ownerDeadline)
+      return result('ended','This hosted session has ended.');
     if(Object.hasOwn(this.state.bans,id))return result('banned','You are banned from this world.');
+    if(id!==this.state.owner && !restoring && !this.ownerInWorld())return result('owner-absent',ownerAbsent);
     return {title:this.state.snapshot.name,role:this.state.profiles[id]?.role??(id===this.state.owner?'owner':'guest')};
   }
   terminal(socket,code,message) {
     if(socket.readyState!==1)return;
     socket.send(JSON.stringify({type:'terminal',code,error:message}));
-    socket.close(({banned:4403,kicked:4404,ended:4410,outdated:4406,replaced:4409,full:4429})[code]??4400,code);
+    socket.close(({banned:4403,kicked:4404,ended:4410,outdated:4406,replaced:4409,full:4429,'owner-absent':4411})[code]??4400,code);
   }
   fetch(request) {
     const profile=Object.fromEntries(new URL(request.url).searchParams);
@@ -216,8 +245,8 @@ export class HostedWorld extends DurableObject {
     }
     return new Response(null,{status:101,webSocket:client,headers:{'Sec-WebSocket-Protocol':protocol}});
   }
-  attach(socket,profile) {
-    const result=this.joinable(profile.id,profile.key);
+  attach(socket,profile,restoring=false) {
+    const result=this.joinable(profile.id,profile.key,restoring);
     if(result.error)throw new SessionTermination(result.code,result.error);
     this.simulation??=new HostedSimulation(this.state);
     const send=message=>{
@@ -231,12 +260,22 @@ export class HostedWorld extends DurableObject {
       socket.send(data);
     };
     const close=(code,message)=>this.terminal(socket,code,message);
-    const member=this.simulation.connect(profile.id,profile.name,send,close,{rename:profile.rename==='1'});
-    socket.serializeAttachment({...profile,rename:'0'});
-    this.sockets.set(socket,{member,send,window:0,packets:0});
+    const owner=profile.id===this.state.owner, wasPresent=this.ownerInWorld();
+    const entered=restoring && profile.entered===true;
+    const member=this.simulation.connect(profile.id,profile.name,send,close,{rename:profile.rename==='1',waitingToEnter:!entered});
+    socket.serializeAttachment({...profile,rename:'0',entered});
+    this.sockets.set(socket,{member,send,window:0,packets:0,entered});
+    if(owner){
+      this.ownerSocket=socket;
+      if(entered)this.setOwnerDeadline(null);
+      else if(wasPresent)this.setOwnerDeadline(Date.now()+ownerGraceMs);
+    }
     this.simulation.onModeration=()=>this.scheduleCheckpoint();
     this.emptyUntil=null;
-    if(!this.timer){
+    if(entered || !owner)this.startTimer();
+  }
+  startTimer() {
+    if (!this.timer) {
       this.nextTick=Date.now()+50;
       this.timer=setInterval(()=>this.tick(),25);
     }
@@ -248,18 +287,58 @@ export class HostedWorld extends DurableObject {
     if (now - session.window >= 1000) { session.window = now; session.packets = 0; }
     if (typeof message !== 'string' || message.length > 8192 || ++session.packets > 100) return;
     this.tickStats.in+=message.length;
-    try { this.simulation.receive(session.member, JSON.parse(message)); }
+    try {
+      const packet=JSON.parse(message);
+      const owner=socket===this.ownerSocket;
+      if(!session.entered && (packet.type==='entered' || packet.type==='mode'&&packet.mode==='playing')){
+        if (owner && this.ownerDeadline && Date.now()>=this.ownerDeadline) {
+          this.terminal(socket,'ended','The reconnect window expired.');
+          return;
+        }
+        session.entered=true;session.member.waitingToEnter=false;
+        socket.serializeAttachment({...socket.deserializeAttachment(),entered:true});
+        if(owner){
+          this.setOwnerDeadline(null);
+          this.startTimer();
+        }
+      }
+      if(session.entered && packet.type!=='entered')this.simulation.receive(session.member,packet);
+    }
     catch (error) { console.warn('World input failed', error.message); }
   }
   webSocketClose(socket) {
     const session = this.sockets.get(socket);
     this.sockets.delete(socket);
     if (!session || this.ending || session.member.send !== session.send) return;
+    if(socket===this.ownerSocket){
+      this.ownerSocket=null;
+      if (!this.ownerDeadline) this.setOwnerDeadline(Date.now()+ownerGraceMs);
+    }
     this.simulation.disconnect(session.member);
     if (!this.simulation.players.length) this.emptyUntil = Date.now() + 30000;
     this.scheduleCheckpoint();
   }
   webSocketError(socket) { this.webSocketClose(socket); }
+  setOwnerDeadline(deadline) {
+    this.ownerDeadline=deadline;
+    const write=(this.presenceWrite??Promise.resolve()).catch(()=>{}).then(async()=>{
+      if (deadline!==this.ownerDeadline) return;
+      if (deadline===null) {
+        await this.ctx.storage.delete('ownerDeadline');
+        await this.ctx.storage.deleteAlarm();
+      } else {
+        await this.ctx.storage.put('ownerDeadline',deadline);
+        await this.ctx.storage.setAlarm(deadline);
+      }
+    });
+    this.presenceWrite=write;
+    this.ctx.waitUntil(write.catch(console.error));
+  }
+  async alarm() {
+    if (!this.state?.active || !this.ownerDeadline || this.ownerInWorld() || this.ending) return;
+    if (this.ownerDeadline>Date.now()) { await this.ctx.storage.setAlarm(this.ownerDeadline); return; }
+    await this.end(this.state.owner,this.state.key,'The owner disconnected. The world was saved and the session ended.');
+  }
   tick() {
     if (this.ending) return;
     const now = Date.now();
@@ -307,7 +386,56 @@ export class HostedWorld extends DurableObject {
     this.pending = write;
     return write.then(() => snapshot);
   }
-  async end(id, key) {
+  async recover(id,revision,endActive) {
+    if (this.ending) throw new Error('The hosted world is saving. Try again shortly.');
+    if (this.deleted) return {status:'missing'};
+    if (!this.state || !this.state.active && this.state.sourceRevision<revision) {
+      if (revision>this.abandonedThrough) {
+        this.abandonedThrough=revision;
+        await this.ctx.storage.put('abandonedThrough',revision);
+      }
+      return {status:'missing'};
+    }
+    if (this.state.owner!==id || this.state.sourceRevision!==revision) throw new Error('A different revision of this world is hosted. Reopen the world list.');
+    if (this.state.active && this.ownerInWorld() && !endActive) return {status:'active'};
+    return {status:'saved',...await this.end(id,this.state.key)};
+  }
+  remove(id, worldId) {
+    if (this.deletion) return this.deletion;
+    if (this.state && this.state.owner !== id || this.deleted && this.deleted.owner !== id) {
+      throw new Error('Only the owner can delete this hosted world.');
+    }
+    if (this.ending) throw new Error('The world is already saving. Try again shortly.');
+    this.ending = true;
+    this.deletion = this.deleteCheckpoint(id, worldId).finally(() => {
+      this.ending = false;
+      this.deletion = null;
+    });
+    return this.deletion;
+  }
+  async deleteCheckpoint(owner, worldId) {
+    const removed = this.deleted ?? { owner, key:this.state?.key ?? null };
+    if (!this.deleted) {
+      // Freeze new checkpoints and drain the previously queued write first.
+      await this.pending?.catch(() => {});
+      await this.ctx.storage.transaction(async storage => {
+        const parts = await storage.get('parts') ?? 0;
+        await storage.put('deleted', removed);
+        await storage.delete(['parts','world',...Array.from({length:parts},(_,i)=>'world:'+i)]);
+      });
+      this.deleted = removed;
+      this.state = null;
+      this.setOwnerDeadline(null);
+      clearInterval(this.timer); this.timer = null;
+      for (const socket of this.sockets.keys()) {
+        try { this.terminal(socket,'ended','The owner deleted this world.'); } catch { /* Already disconnected. */ }
+      }
+      this.sockets.clear(); this.simulation = null;
+    }
+    if (removed.key) await directory(this.env,'keys-'+removed.key.slice(0,2)).revoke(removed.key,owner+':'+worldId);
+    return removed.key ? { deleted:true } : { deleted:false, missing:true };
+  }
+  async end(id, key, reason='The owner saved and ended this session.') {
     if (!this.state || this.state.owner !== id || this.state.key !== key) throw new Error('Only the owner can end the hosted session.');
     if (!this.state.active) return { snapshot: this.state.snapshot, revision: this.state.revision };
     if (this.ending) throw new Error('The world is already saving. Try again shortly.');
@@ -316,8 +444,9 @@ export class HostedWorld extends DurableObject {
       this.simulation ??= new HostedSimulation(this.state);
       const ended = await this.checkpoint({ active: false });
       this.state = ended;
+      this.setOwnerDeadline(null);
       for (const socket of this.sockets.keys()) {
-        try { this.terminal(socket,'ended','The owner saved and ended this session.'); } catch { /* Already disconnected. */ }
+        try { this.terminal(socket,'ended',reason); } catch { /* Already disconnected. */ }
       }
       this.sockets.clear();
       clearInterval(this.timer); this.timer = null; this.simulation = null;

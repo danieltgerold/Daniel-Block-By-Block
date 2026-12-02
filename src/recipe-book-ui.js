@@ -1,5 +1,6 @@
 import { ITEMS } from './inventory.js';
 import { SMELTING } from './smelting.js';
+const tableHint = 'Use a crafting table to make this.';
 export class RecipeBookUI {
   constructor({ document, crafting, drawStack }) {
     Object.assign(this, { document, crafting, drawStack }); this.buttons = new Map(); this.removers = []; this.lastKey = '';
@@ -32,10 +33,13 @@ export class RecipeBookUI {
       + [...c.storage, ...c.indices].map(i => { const s = c.inventory.slots[i]; return s ? `${s.id}:${s.count}` : ''; }).join('|')
       + `:${c.ghostRecipe?.id ?? ''}`;
     if (!force && key === this.lastKey) return; this.lastKey = key;
+    const matchesSearch = (recipe, name = recipe.name ?? ITEMS.get(recipe.output.id).name) =>
+      `${name} ${recipe.id} ${recipe.output.id}`.toLowerCase().includes(search);
+    let shown = false;
     for (const button of this.buttons.values()) button.hidden = true;
     for (const recipe of recipes) {
       const craftable = c.canMake(recipe), name = recipe.name ?? ITEMS.get(recipe.output.id).name;
-      if (search && !`${name} ${recipe.id} ${recipe.output.id}`.toLowerCase().includes(search)) continue;
+      if (search && !matchesSearch(recipe, name)) continue;
       if (this.category.value !== 'all' && recipe.category !== this.category.value || this.only.checked && !craftable) continue;
       let button = this.buttons.get(recipe.id);
       if (!button) {
@@ -48,9 +52,15 @@ export class RecipeBookUI {
         button.addEventListener('click', click); this.removers.push(() => button.removeEventListener('click', click));
         this.buttons.set(recipe.id, button); this.list.append(button);
       }
+      shown = true;
       button.hidden = false; button.classList.toggle('unavailable', !craftable);
       button.setAttribute('aria-label', `${name}${craftable ? ', craftable' : ', missing ingredients'}`);
     }
+    const needsTable = search && c.size === 2 && c.registry.forGrid(3).some(recipe => !recipe.grids.includes(2)
+      && (recipe.id === search || recipe.name?.toLowerCase() === search || !shown && matchesSearch(recipe)));
+    if (needsTable) {
+      this.status.textContent = tableHint;
+    } else if (this.status.textContent === tableHint) this.status.textContent = '';
     const ghosts = c.ghost(); this.ghost.hidden = !c.ghostRecipe;
     this.ghostGrid.style.setProperty('--craft-size', c.size);
     this.ghostSlots.forEach((cell, i) => {

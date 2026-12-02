@@ -8,6 +8,7 @@ export { playerBounds, PLAYER_HALF_WIDTH, PLAYER_STANDING_HEIGHT } from './playe
 import { BLOCK_TYPES, blockDrops } from './block-types.js';
 import { worldBoxes, fullCube, blockOpaque, stairShapeAt, DIRECTIONS } from './block-shapes.js';
 import { FurnaceEntity } from './smelting.js';
+import { Chests } from './chests.js';
 import { ITEMS } from './inventory.js';
 import { FluidSystem, LAVA_RULES } from './fluid-system.js';
 import { FallingBlocks } from './falling-blocks.js';
@@ -64,7 +65,8 @@ export class VoxelWorld {
     this.flowerPatches = new Set(); this.flowerChunkCenter = null;
     this.cactusCount = 0;
     this.random = random; this.behaviorBlocks = new Map(); this.listeners = new Set();
-    this.furnaces = new Map(); this.tickRemainder = 0; this.pendingDrops = []; this.changingDoors = false; this.loading = false;
+    this.furnaces = new Map(); this.activeFurnaces=new Set(); this.tickRemainder = 0; this.pendingDrops = []; this.changingDoors = false; this.loading = false;
+    this.chests = new Chests(this);
     this.fluids = new FluidSystem(this);
     this.lava = new FluidSystem(this, LAVA_RULES);
     this.fire = new FireSystem(this);
@@ -99,7 +101,7 @@ export class VoxelWorld {
     if (!Number.isInteger(value) || !DIFFICULTIES[value]) return false;
     this.difficulty = value;
     if (!value) {
-      this.mobs.entities = this.mobs.entities.filter(mob => mob.definition.passive);
+      this.mobs.replaceEntities(this.mobs.entities.filter(mob=>mob.definition.passive));
       this.mobs.active = this.mobs.active.filter(mob => mob.definition.passive);
       this.arrows.entities = this.arrows.entities.filter(arrow => !arrow.shooter?.definition || arrow.shooter.definition.passive);
     }
@@ -107,9 +109,28 @@ export class VoxelWorld {
   }
   *edits() { for (const edits of this.chunkEdits.values()) yield* edits.values(); }
   *editsInChunk(cx, cz) { yield* this.chunkEdits.get(chunkKey(cx, cz))?.values() ?? []; }
-  *naturalShapes(cx, cz) {
+  *naturalShapes(cx, cz, min = null, max = null) {
+    const features = this.generator?.features(cx,cz);
+    if (!features) return;
     const edits = this.chunkEdits.get(chunkKey(cx,cz));
-    for (const column of this.generator?.features(cx,cz).values() ?? []) for (const at of column.values()) {
+    let columns = features.values();
+    if (min && max) {
+      const originX = cx * CHUNK_SIZE, originZ = cz * CHUNK_SIZE;
+      const startX = Math.max(0, Math.ceil(min.x - 1) - originX);
+      const endX = Math.min(CHUNK_SIZE - 1, Math.floor(max.x) - originX);
+      const startZ = Math.max(0, Math.ceil(min.z - 1) - originZ);
+      const endZ = Math.min(CHUNK_SIZE - 1, Math.floor(max.z) - originZ);
+      if ((endX-startX+1)*(endZ-startZ+1) < features.size) {
+        const nearby = [];
+        for (let z=startZ; z<=endZ; z++) for (let x=startX; x<=endX; x++) {
+          const column = features.get(z * CHUNK_SIZE + x);
+          if (column) nearby.push(column);
+        }
+        columns = nearby;
+      }
+    }
+    for (const column of columns) for (const at of column.values()) {
+      if (min && !AXES.every(axis => at[axis]+1 >= min[axis] && at[axis] <= max[axis])) continue;
       const definition = BLOCK_TYPES.get(at.id);
       if (definition.collisionShape !== 'cube' && !edits?.has(blockKey(at.x,at.y,at.z))) {
         yield { ...at, definition, generated:true, solid:definition.solid, state:at.state ?? definition.defaultState };
@@ -194,7 +215,6 @@ export class VoxelWorld {
     if (previousId === id && sameState(previousState,state)) return false;
     const levelOnly=id===previousId&&(id==='water'||id==='lava');
     const before=this.blockAt(x,y,z);
-    this.cactusCount += Number(id === 'cactus') - Number(previousId === 'cactus');
     const solid = Boolean(definition?.solid);
     const previous = BLOCK_TYPES.get(previousId);
     const previousFull = fullCube({ definition: previous ?? {}, state: previousState });
@@ -209,22 +229,31 @@ export class VoxelWorld {
     if (previousId === 'furnace' && id !== 'furnace') {
       const entity = this.furnaces.get(coordinateKey); this.furnaces.delete(coordinateKey);
       if (entity) {
+        this.activeFurnaces.delete(entity);entity.onWake=null;
         const contents = entity.slots.filter(Boolean); entity.slots = [null, null, null]; entity.removed = true;
         if (!this.loading) for (const stack of contents) this.emitDrop(stack, { x: x + .5, y: y + .25, z: z + .5 });
         entity.changed();
       }
     }
-    if (id === 'furnace' && !this.furnaces.has(coordinateKey)) this.furnaces.set(coordinateKey, new FurnaceEntity());
+    if(id==='furnace'){
+      const furnace=this.furnaces.get(coordinateKey)??this.registerFurnace(x,y,z,new FurnaceEntity());
+      furnace.lit=Boolean(state.lit);
+      if(furnace.lit!==(furnace.burnTime>0))this.activeFurnaces.add(furnace);
+    }
+    if (previousId === 'chest' && id !== 'chest') this.chests.remove({x,y,z}, !this.loading && !this.networkReplica);
+    const chest = id === 'chest' ? this.chests.place({x,y,z},state.facing,!this.loading) : null;
     if (id === baseId && sameState(state, this.generator?.decoration(x,y,z)?.state ?? definition?.defaultState ?? {})) {
       edits?.delete(blockKey(x, y, z));
       if (edits?.size === 0) this.chunkEdits.delete(key);
     } else {
       if (!edits) { edits = new Map(); this.chunkEdits.set(key, edits); }
       const edit = { x, y, z, id, solid, state, ...(id === 'furnace' ? { furnace: this.furnaces.get(coordinateKey) } : {}) };
+      if (chest) edit.chest = chest;
       Object.defineProperty(edit, 'definition', { value: definition }); // Runtime cache; save format is unchanged.
       edits.set(coordinateKey, edit);
     }
     const edit = edits?.get(coordinateKey);
+    this.cactusCount += Number(edit?.id === 'cactus') - Number(previousEdit?.id === 'cactus');
     this.indexEdit(this.solidChunks, key, coordinateKey, solid ? edit : null);
     this.indexEdit(this.selectableChunks, key, coordinateKey, definition?.selectable ? edit : null);
     if(!this.networkReplica&&(!levelOnly||Boolean(previousEdit)!==Boolean(edit)))this.randomTicks.replace(previousEdit,edit);
@@ -259,6 +288,7 @@ export class VoxelWorld {
       area.terrain||=terrain(definition)||terrain(previous);
     } else for(const listener of this.listeners)listener({x,y,z,id,previousId,state,previousState});
     if (this.networkReplica) return true;
+    this.droppedItems?.wakeAt?.(x,y,z);
     if (id === 'water' || previousId === 'water') for (const [dx,,dz] of Object.values(DIRECTIONS)) {
       const cane = this.blockAt(x+dx,y+1,z+dz);
       if (cane?.id === 'sugar.cane') cane.definition.behavior.neighborChanged(this,cane);
@@ -331,11 +361,20 @@ export class VoxelWorld {
       if (edit.furnace && this.blockIdAt(edit.x, edit.y, edit.z) === 'furnace') {
         const slots = edit.furnace.slots?.map(stack => ITEMS.has(stack?.id) ? stack : null);
         const entity = new FurnaceEntity({ ...edit.furnace, slots });
-        this.furnaces.set(blockKey(edit.x, edit.y, edit.z), entity);
+        this.registerFurnace(edit.x,edit.y,edit.z,entity);
         this.chunkEdits.get(chunkKey(Math.floor(edit.x / CHUNK_SIZE), Math.floor(edit.z / CHUNK_SIZE))).get(blockKey(edit.x, edit.y, edit.z)).furnace = entity;
+      }
+      if (edit.chest && this.blockIdAt(edit.x,edit.y,edit.z) === 'chest') {
+        const chest = this.chests.get(edit);
+        chest.slots = chest.slots.map((_,i) => {
+          const item = edit.chest.slots?.[i];
+          return ITEMS.has(item?.id) ? {...item} : null;
+        });
+        chest.partner = [-1,1].includes(edit.chest.partner) ? edit.chest.partner : null;
       }
     }
     this.changingDoors = changing; this.loading = false;
+    this.chests.restorePairs();
     for (const edit of [...this.edits()]) if (this.blockAt(edit.x, edit.y, edit.z)?.definition.collisionShape === 'stairs') this.updateStairs(edit.x, edit.y, edit.z);
     this.updateArea();
     for (const edit of [...this.edits()]) if (this.blockAt(edit.x, edit.y, edit.z)?.definition.collisionShape === 'door') this.checkDoor(this.blockAt(edit.x, edit.y, edit.z));
@@ -347,14 +386,17 @@ export class VoxelWorld {
       doDaylightCycle: this.doDaylightCycle, randomTickSpeed: this.randomTickSpeed, difficulty: this.difficulty,
       naturalRegeneration: this.naturalRegeneration, raining: this.raining,
       mobs: this.mobs.save(), boats: this.boats.save(), primedTnt: this.explosions.save(), flowerPatches: [...this.flowerPatches],
-      ...(player ? {player:{...player}} : {}), edits: [...this.edits()].map(e => ({ ...e, ...(e.furnace ? { furnace: e.furnace.toJSON() } : {}) })) };
+      ...(player ? {player:{...player}} : {}), edits: [...this.edits()].map(e => ({ ...e,
+        ...(e.furnace ? { furnace:e.furnace.toJSON() } : {}), ...(e.chest ? { chest:e.chest.toJSON() } : {}) })) };
   }
   load(saved) {
     const seed = (saved.world ?? saved).seed;
     const migration = migrateWorldData(saved); saved = migration.world;
     this.boats.clear();
     const old = [...this.edits()];
-    for (const entity of this.furnaces.values()) { entity.removed = true; entity.changed(); }
+    for (const entity of this.furnaces.values()) { entity.onWake=null;entity.removed = true; entity.changed(); }
+    this.activeFurnaces.clear();
+    this.chests.clear();
     this.configureTerrain(saved.type ?? 'superflat',seed,[...saved.terrain.layers],saved.terrain.baseY,saved.generatorVersion ?? 1);
     this.chunkEdits.clear(); this.furnaces.clear(); this.behaviorBlocks.clear(); this.cactusCount = 0;
     this.selectableChunks.clear();
@@ -378,7 +420,7 @@ export class VoxelWorld {
     this.solidChunks.clear(); this.removedChunks.clear(); this.sourceChunks.clear(); this.boundsCache.clear();
     this.removedCount = 0; this.pendingDrops = []; this.tickRemainder = 0; this.batchEdits(() => this.loadEdits(saved.edits ?? saved));
     if (saved.falling) this.falling.load(saved.falling);
-    this.mobs.load(saved.mobs);
+    this.mobs.load(saved.mobs,saved.player);
     this.boats.load(saved.boats);
     this.arrows = new Arrows(this);
     if (!this.setDifficulty(saved.difficulty)) this.setDifficulty(2);
@@ -388,9 +430,22 @@ export class VoxelWorld {
     for (const at of old) for (const listener of this.listeners) listener({ x: at.x, y: at.y, z: at.z, id: this.blockIdAt(at.x, at.y, at.z), previousId: at.id, previousState: at.state });
     this.onLoad?.(migration.data, migration.shiftY); return migration;
   }
+  registerFurnace(x,y,z,entity) {
+    const key=blockKey(x,y,z), old=this.furnaces.get(key);
+    if(old){old.onWake=null;this.activeFurnaces.delete(old);}
+    entity.at={x,y,z};
+    entity.lit=Boolean(this.blockStateAt(x,y,z).lit);
+    entity.onWake=()=>{
+      if(!entity.removed&&entity.needsTick())this.activeFurnaces.add(entity);
+    };
+    this.furnaces.set(key,entity);
+    entity.onWake();
+    if(entity.lit!==(entity.burnTime>0))this.activeFurnaces.add(entity);
+    return entity;
+  }
   furnaceAt(x, y, z) { return this.furnaces.get(blockKey(x, y, z)); }
-  emitDrop(stack, at) {
-    if (this.blastDropPower) {
+  emitDrop(stack, at, {retainContents = false} = {}) {
+    if (this.blastDropPower && !retainContents) {
       let count = 0;
       for (let i = 0; i < stack.count; i++) if (this.random() < 1 / this.blastDropPower) count++;
       if (!count) return;
@@ -406,9 +461,7 @@ export class VoxelWorld {
     if (![a,b,c,d].every(Number.isSafeInteger)) return;
     for (let cz=c;cz<=d;cz++) for (let cx=a;cx<=b;cx++) {
       if (max.y<=this.generator.chunk(cx,cz).min+1) continue;
-      for (const at of this.naturalShapes(cx,cz)) if (at.solid && AXES.every(axis=>at[axis]+1>=min[axis] && at[axis]<=max[axis])) {
-        yield* this.boxesFor(at);
-      }
+      for (const at of this.naturalShapes(cx,cz,min,max)) if (at.solid) yield* this.boxesFor(at);
     }
   }
   topSupport(x, y, z) { const block = this.blockAt(x, y, z); return fullCube(block) || block?.definition.collisionShape === 'slab' && block.state.type === 'top'
@@ -486,12 +539,14 @@ export class VoxelWorld {
       this.boats.tick();
       this.arrows.tick();
       this.explosions.tick(primed);
-      for (const [key, entity] of this.furnaces) {
+      for(const entity of this.activeFurnaces){
         entity.tick();
-        const [x, y, z] = key.split(',').map(Number), block = this.blockAt(x, y, z);
-        if (block?.state.lit !== (entity.burnTime > 0)) {
-          if (block?.id === 'furnace') this.setBlock(x, y, z, 'furnace', { ...block.state, lit: entity.burnTime > 0 });
+        const lit=entity.burnTime>0;
+        if(entity.lit!==lit){
+          const {x,y,z}=entity.at,block=this.blockAt(x,y,z);
+          if(block?.id==='furnace')this.setBlock(x,y,z,'furnace',{...block.state,lit});
         }
+        if(!entity.needsTick())this.activeFurnaces.delete(entity);
       }
     }
   }

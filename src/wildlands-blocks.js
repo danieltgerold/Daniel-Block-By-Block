@@ -69,12 +69,30 @@ export function bonemealStem(world,{x,y,z,id,state}) {
   if (age === 7) stemBehavior.randomTick(world,world.blockAt(x,y,z),world.random);
   return true;
 }
-export function touchesCactus(world,{min,max}) {
-  const pad = 1e-5, low = {x:min.x-pad,y:min.y-pad,z:min.z-pad}, high = {x:max.x+pad,y:max.y+pad,z:max.z+pad};
-  for (const block of world.indexedEdits(world.solidChunks,low,high)) if (block.id === 'cactus'
-    && max.x + pad > block.x+1/16 && min.x-pad < block.x+15/16
-    && max.z + pad > block.z+1/16 && min.z-pad < block.z+15/16
-    && max.y + pad > block.y && min.y-pad < block.y+1) return true;
+export function touchesCactus(world, { min, max }) {
+  const terrain = world.generator;
+  const flatCactus = !terrain && world.layers?.includes('cactus');
+  if (!world.cactusCount && !terrain && !flatCactus) return false;
+  const pad = 1e-5;
+  const low = { x: min.x-pad, y: min.y-pad, z: min.z-pad };
+  const high = { x: max.x+pad, y: max.y+pad, z: max.z+pad };
+  const overlaps = (x,y,z) => high.x > x+1/16 && low.x < x+15/16
+    && high.z > z+1/16 && low.z < z+15/16 && high.y > y && low.y < y+1;
+  if (world.cactusCount) {
+    for (const block of world.indexedEdits(world.solidChunks,low,high)) {
+      if (block.id === 'cactus' && overlaps(block.x,block.y,block.z)) return true;
+    }
+  }
+  if (!terrain && !flatCactus) return false;
+  for (let z = Math.floor(low.z); z <= Math.floor(high.z); z++) {
+    for (let x = Math.floor(low.x); x <= Math.floor(high.x); x++) {
+      for (let y = Math.floor(low.y); y <= Math.floor(high.y); y++) {
+        if (!overlaps(x,y,z)) continue;
+        const base = terrain ? terrain.decoration(x,y,z)?.id : world.baseIdAt(y,x,z);
+        if (base === 'cactus' && world.blockIdAt(x,y,z) === 'cactus') return true;
+      }
+    }
+  }
   return false;
 }
 const snowballs = n => ({ toolDefinition }) => toolDefinition?.tool?.type === 'shovel' ? [{id:'snowball',count:n}] : [];

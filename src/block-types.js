@@ -25,6 +25,7 @@ const blastResistances = {
   bedrock: Infinity, obsidian: 1200, water: 100, lava: 100, tnt: 0,
   'grass.block': .6, farmland: .6, dirt: .5, sand: .5, gravel: .6,
   glass: .3, glowstone: .3, netherrack: .4, furnace: 6, 'crafting.table': 2.5,
+  chest: 2.5,
 };
 function blastResistance({ id, solid, collisionShape, unbreakable }) {
   if (unbreakable) return Infinity;
@@ -81,6 +82,14 @@ export function blockFaceTexture(id, axis, sign, state = BLOCK_TYPES.get(id)?.de
     const face = axis === 0 ? sign > 0 ? 'east' : 'west' : sign > 0 ? 'south' : 'north';
     return face === (state.facing ?? 'north') ? state.lit ? 'furnace.lit' : 'furnace.front' : 'furnace.side';
   }
+  if (id === 'chest') {
+    if (axis===1) return sign>0?'chest.top':'chest.bottom';
+    const face = axis===0 ? sign>0?'east':'west' : sign>0?'south':'north';
+    const facing = state.facing ?? 'north';
+    if (face===facing) return 'chest.front';
+    if (['north','south'].includes(face) === ['north','south'].includes(facing)) return 'chest.back';
+    return 'chest.side';
+  }
   const faces = BLOCK_TYPES.get(id)?.faces ?? { all: 'dirt' };
   if (typeof faces === 'string') return faces;
   return faces[`${sign > 0 ? 'p' : 'n'}${'xyz'[axis]}`]
@@ -114,12 +123,12 @@ for (const [id, name, color, extra = {}] of [
   ['grass.block', 'Grass Block', '#74ba42', { faces: { top: 'grass.top', bottom: 'dirt', side: 'grass.side' }, particleTexture: 'grass.side', behavior: grassBehavior, drops: [{ id: 'dirt', count: 1 }] }],
   ['sand', 'Sand', '#edda98', { falling: true }], ['gravel', 'Gravel', '#a0a09a', { falling: true,
     drops: ({ random = Math.random }) => [{ id: random() < .1 ? 'flint' : 'gravel', count: 1 }] }],
-  ['oak.log', 'Oak Log', '#997044', { defaultState: { axis: 'y' }, faces: { top: 'oak.end', bottom: 'oak.end', side: 'oak.bark' }, particleTexture: 'oak.bark', tags: ['wood.logs', 'wood.oak'], stripsTo: 'oak.stripped.log' }],
+  ['oak.log', 'Oak Log', '#997044', { defaultState: { axis: 'y' }, faces: { top: 'oak.end', bottom: 'oak.end', side: 'oak.bark' }, particleTexture: 'oak.bark', tags: ['wood.logs', 'wood.oak'] }],
   ['oak.planks', 'Oak Planks', '#c79456', { tags: ['wood.planks', 'wood.oak'] }],
   ['glass', 'Glass', '#dceff4', { opaque: false, renderMode: 'glass', cullSameType: true, drops: [] }],
   ['oak.leaves', 'Oak Leaves', '#55a141', { opaque: false, renderMode: 'cutout',
     defaultState: { persistent: true, distance: 7 }, behavior: lazyBehavior(() => leafBehavior), drops: ({ random }) => leafDrops('oak', random), tags: ['leaves', 'wood.oak'] }],
-  ['pine.log', 'Pine Log', '#635044', { defaultState: { axis: 'y' }, faces: { top: 'pine.end', bottom: 'pine.end', side: 'pine.bark' }, particleTexture: 'pine.bark', tags: ['wood.logs', 'wood.pine'], stripsTo: 'pine.stripped.log' }],
+  ['pine.log', 'Pine Log', '#635044', { defaultState: { axis: 'y' }, faces: { top: 'pine.end', bottom: 'pine.end', side: 'pine.bark' }, particleTexture: 'pine.bark', tags: ['wood.logs', 'wood.pine'] }],
   ['pine.planks', 'Pine Planks', '#80634c', { tags: ['wood.planks', 'wood.pine'] }],
   ['pine.leaves', 'Pine Leaves', '#326b47', { opaque: false, renderMode: 'cutout', defaultState: { persistent: true, distance: 7 }, behavior: lazyBehavior(() => leafBehavior), drops: ({ random }) => leafDrops('pine', random), tags: ['leaves', 'wood.pine'] }],
   ['crafting.table', 'Crafting Table', '#b08450', { faces: { top: 'crafting.top', bottom: 'oak.planks', side: 'crafting.side' }, particleTexture: 'crafting.side', interaction: 'crafting.table' }],
@@ -142,7 +151,7 @@ for (const [wood, name, plankColor] of WOOD_FAMILIES) {
     registerBlockType({...common,id:logId,name:`${stripped ? 'Stripped ' : ''}${name} ${barkOnly ? 'Wood' : 'Log'}`,
       creativeKind:part,blastResistance:2,defaultState:{axis:'y'},tags:['wood.logs',`wood.${wood}`],
       faces:{top:cap,side:bark,bottom:cap},particleTexture:bark,
-      ...(stripped ? {} : {stripsTo:`${wood}.stripped.${part}`})});
+      creativeVisible: !stripped });
   }
   if (!BLOCK_TYPES.has(leaves)) {
     registerBlockType({id:leaves,name:`${name} Leaves`,color:'#54883b',hardness:.2,breakTicks:6,breakTime:.3,
@@ -171,6 +180,9 @@ for (const [wood, name, plankColor] of WOOD_FAMILIES) {
     faces: { all: id, edge: planks }, defaultState: { facing: 'north', half: 'bottom', open: false },
     hardness: 3, breakTicks: 90, breakTime: 4.5, creativeKind: 'trapdoor', creativeMaterial: wood });
 }
+registerBlockType({ id:'chest', name:'Chest', collisionShape:'chest', interaction:'chest', opaque:false, creativeCategory:'functional', creativeKind:'storage',
+  particleTexture:'chest.side', tags:['wood.container'], hardness:2.5, preferredTool:'axe', breakTime:75,
+  faces:{top:'chest.top',side:'chest.side'}, defaultState:{facing:'north'} });
 registerBlockType({ id: 'furnace', name: 'Furnace', particleTexture: 'furnace.side', interaction: 'furnace',
   defaultState: { facing: 'north', lit: false }, itemState: { facing: 'south', lit: false } });
 registerBlockType({ id: 'water', name: 'Water', solid: false, opaque: false, collisionShape: 'fluid', renderMode: 'fluid', inventoryItem: false,

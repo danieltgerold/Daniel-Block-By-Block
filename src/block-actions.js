@@ -11,7 +11,7 @@ export function placeBlock(world, id, hit, yaw, players = []) {
   const target = world.blockAt(hit.x, hit.y, hit.z), shape = definition.collisionShape;
   let x = hit.x + hit.normal.x, y = hit.y + hit.normal.y, z = hit.z + hit.normal.z, state = { ...definition.defaultState };
   if (definition.tags.includes('wood.logs')) state.axis = hit.normal.x ? 'x' : hit.normal.z ? 'z' : 'y';
-  if (id === 'furnace') state.facing = oppositeFacing(facingFromYaw(yaw));
+  if (id === 'furnace' || id === 'chest') state.facing = oppositeFacing(facingFromYaw(yaw));
   if (definition.facingTexture || shape === 'fence.gate') state.facing = facingFromYaw(yaw);
   if (shape === 'snow' && target?.id === id && target.state.layers < 8 && hit.normal.y > 0) {
     ({x,y,z} = target);

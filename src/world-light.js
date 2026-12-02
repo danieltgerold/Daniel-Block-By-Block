@@ -43,6 +43,7 @@ export class VoxelLight {
     this.floorOpenings = new Map();
     this.queue = new Map();
     this.priority = new Map();
+    this.pendingByChunk = new Map();
     this.dirty = new Map();
     this.revision = 0;
     this.changedColumns = new Map();
@@ -50,6 +51,15 @@ export class VoxelLight {
     this.sourceCount = 0;
   }
   get settled() { return !this.queue.size && !this.priority.size; }
+  readyAt(x, z) {
+    if (this.settled) return true;
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    // Pending block light can travel at most 14 cells from its frontier.
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (this.pendingByChunk.has((cx + dx) + ',' + (cz + dz))) return false;
+    }
+    return true;
+  }
   editedColumns(x, z) {
     const id = chunk(x, z);
     if (this.editedColumnsByChunk.has(id)) return this.editedColumnsByChunk.get(id);
@@ -223,6 +233,10 @@ export class VoxelLight {
   }
   enqueue(x, y, z, dark = false) {
     const id = key(x, y, z);
+    if (!this.queue.has(id) && !this.priority.has(id)) {
+      const section = chunk(x, z);
+      this.pendingByChunk.set(section, (this.pendingByChunk.get(section) ?? 0) + 1);
+    }
     if (dark) { this.queue.delete(id); this.priority.set(id, [x, y, z]); }
     else if (!this.priority.has(id)) this.queue.set(id, [x, y, z]);
   }
@@ -268,6 +282,8 @@ export class VoxelLight {
       const queue = this.priority.size ? this.priority : this.queue;
       const [id, [x, y, z]] = queue.entries().next().value;
       queue.delete(id);
+      const section = chunk(x, z), remaining = this.pendingByChunk.get(section) - 1;
+      if (remaining) this.pendingByChunk.set(section, remaining); else this.pendingByChunk.delete(section);
       const block = this.world.blockAt(x, y, z);
       let next = block?.generatedFluid ? 0 : block?.definition.lightEmission ?? 0;
       if (!cube(block)) {

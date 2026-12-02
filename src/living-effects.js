@@ -14,7 +14,7 @@ export function showsFlames(world, entity, { min, max }) {
 
 export function tickHazards(world, entity, bounds, damage, { immune = false } = {}) {
   const { min, max } = bounds;
-  if (!immune && world.cactusCount && touchesCactus(world,bounds)) damage(1,'cactus');
+  if (!immune && touchesCactus(world,bounds)) damage(1,'cactus');
   const water = world.fluids.intersects(min, max);
   const lava = world.lava.intersects(min, max);
   if (water) {

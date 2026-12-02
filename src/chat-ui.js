@@ -146,6 +146,10 @@ export class ChatUI {
     if (!entity || !this.inventoryUI || !['playing', 'ready'].includes(this.mode)) return;
     this.setMode('inventory'); this.pointerLocked = false; this.requestUnlock(); this.inventoryUI.openFurnace(entity);
   }
+  openChest(chest) {
+    if (!chest || this.controller?.vitals?.dead || !this.inventoryUI || !['playing','ready'].includes(this.mode)) return;
+    this.setMode('inventory'); this.pointerLocked = false; this.requestUnlock(); this.inventoryUI.openChest(chest);
+  }
 
   setSleeping(sleeping) {
     const field=this.elements['chat-input'];

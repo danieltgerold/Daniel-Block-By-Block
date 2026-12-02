@@ -28,11 +28,27 @@ export class FurnaceEntity {
     this.listeners = new Set(); this.revision = 0; this.removed = false;
   }
   subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  changed() { this.revision++; for (const fn of this.listeners) fn(); }
+  get slots() {return this.stacks;}
+  set slots(items) {
+    const slots=Array.from({length:3},(_,i)=>items?.[i]??null);
+    for(let i=0;i<slots.length;i++){
+      let stack=slots[i];
+      Object.defineProperty(slots,i,{enumerable:true,configurable:true,get:()=>stack,set:value=>{
+        stack=value;this.onWake?.();
+      }});
+    }
+    this.stacks=slots;
+    this.onWake?.();
+  }
+  changed() { this.revision++; this.onWake?.(); for (const fn of this.listeners) fn(); }
   get recipe() { return SMELTING.get(this.slots[0]?.id); }
   canCook() {
     const r = this.recipe, out = this.slots[2];
     return Boolean(r && this.slots[0]?.count > 0 && (!out || out.id === r.output) && (out?.count ?? 0) + r.count <= 64);
+  }
+  needsTick() {
+    return !this.removed&&(this.burnTime>0||this.cookTime>0||this.recipeId!==(this.recipe?.id??null)
+      || FUELS.has(this.slots[1]?.id)&&this.canCook());
   }
   tick() {
     if (this.removed) return;

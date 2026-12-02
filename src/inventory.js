@@ -26,7 +26,7 @@ export function registerItem(definition) {
 }
 const registerBlockItem = block => registerItem({ id: block.id, name: block.name,
   maxStack: block.maxStack, block: true, color: block.color, tags: block.tags, creativeCategory: block.creativeCategory,
-  creativeKind: block.creativeKind, creativeMaterial: block.creativeMaterial, icon: blockIcon(block.id),
+  creativeKind: block.creativeKind, creativeMaterial: block.creativeMaterial, creativeVisible: block.creativeVisible, icon: blockIcon(block.id),
   ...(block.armor ? {armor:block.armor} : {}),
   ...(block.itemTexture ? { model: 'flat', display: block.itemModel, texture: block.itemTexture, spriteDepth: block.itemSpriteDepth } : {}) });
 for (const block of BLOCK_TYPES.values()) if (block.inventoryItem !== false) registerBlockItem(block);
@@ -96,6 +96,7 @@ export const ARMOR = ['head', 'chest', 'legs', 'feet'];
 export const OFFHAND = 40;
 export const CRAFT_START = 41, CRAFT_OUTPUT = 50;
 export const FURNACE_INPUT = 51, FURNACE_FUEL = 52, FURNACE_OUTPUT = 53;
+export const CHEST_START = 54;
 export const copyStack = stack => stack ? { ...stack } : null;
 export const quantity = count => typeof count === 'bigint' ? count : BigInt(count);
 
@@ -108,6 +109,7 @@ export class PlayerInventory {
     this.listeners = new Set();
     this.crafting = new CraftingSession(this, { items: ITEMS, storage: STORAGE, start: CRAFT_START });
     this.furnace = null;
+    this.chest = null;
     this.rightClickHand = 0;
     this.rightClickMainId = this.rightClickOffId = null;
     this.subscribe(() => {
@@ -119,9 +121,11 @@ export class PlayerInventory {
     });
   }
   subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  changed() { this.crafting.refresh(); this.furnace?.changed(); for (const fn of this.listeners) fn(); }
+  changed() { this.crafting.refresh(); this.furnace?.changed(); this.chest?.changed(); for (const fn of this.listeners) fn(); }
   isSlot(index) { return Number.isInteger(index) && index >= 0 && (index < 41 || this.crafting.active && this.crafting.indices.includes(index)
-    || this.furnace && index >= FURNACE_INPUT && index <= FURNACE_OUTPUT); }
+    || this.furnace && index >= FURNACE_INPUT && index <= FURNACE_OUTPUT
+    || this.chest && index >= CHEST_START && index < CHEST_START+this.chest.size); }
+  get chestIndices() { return Array.from({length:this.chest?.size??0},(_,i)=>CHEST_START+i); }
   accepts(index, id) {
     const item = ITEMS.get(id);
     if (index === FURNACE_OUTPUT) return false;
@@ -214,7 +218,7 @@ export class PlayerInventory {
     const stack = this.slots[index];
     if (!stack) return;
     let target = index < 9 ? MAIN : index < 36 ? HOTBAR : STORAGE;
-    if (!this.furnace && index < 36) {
+    if (!this.furnace && !this.chest && index < 36) {
       const armor = ITEMS.get(stack.id)?.armor;
       const equipment = 36 + ARMOR.indexOf(armor?.gearSlot);
       if (armor && !this.slots[equipment] && this.accepts(equipment, stack.id)) {
@@ -224,6 +228,7 @@ export class PlayerInventory {
     if (this.furnace && index < 36) {
       if (SMELTING.has(stack.id)) target = [FURNACE_INPUT]; else if (FUELS.has(stack.id)) target = [FURNACE_FUEL];
     }
+    if (this.chest && index < CHEST_START) target = this.chestIndices;
     const remaining = this.insert(stack.id, stack.count, target, stack);
     this.slots[index] = remaining ? { ...stack, count: Number(remaining) } : null;
     this.changed();
@@ -233,7 +238,8 @@ export class PlayerInventory {
   }
   collect(id = this.cursor?.id) {
     if (!id || (this.cursor && this.cursor.id !== id)) return;
-    for (const i of [...STORAGE, OFFHAND, 36, 37, 38, 39, ...(this.crafting.active ? this.crafting.indices : []), ...(this.furnace ? [FURNACE_INPUT, FURNACE_FUEL, FURNACE_OUTPUT] : [])]) {
+    for (const i of [...STORAGE, OFFHAND, 36, 37, 38, 39, ...(this.crafting.active ? this.crafting.indices : []),
+      ...(this.furnace ? [FURNACE_INPUT, FURNACE_FUEL, FURNACE_OUTPUT] : []), ...this.chestIndices]) {
       const stack = this.slots[i];
       if (stack?.id !== id) continue;
       if(!this.cursor)this.cursor={...stack,count:0};
@@ -269,6 +275,7 @@ export class PlayerInventory {
   }
   close() {
     this.closeFurnace();
+    this.closeChest();
     this.crafting.end();
     if (this.cursor) {
       const { id, count } = this.cursor;
@@ -289,7 +296,7 @@ export class PlayerInventory {
   }
   save() {return {slots:this.slots.slice(0,50).map(copyStack),cursor:copyStack(this.cursor),selected:this.selected};}
   load(data) {
-    this.closeFurnace();this.crafting.active=false;this.cursor=null;this.slots=Array(50).fill(null);
+    this.closeFurnace();this.closeChest();this.crafting.active=false;this.cursor=null;this.slots=Array(50).fill(null);
     const overflow=[];
     const read=stack=>{
       if(!ITEMS.has(stack?.id)||!Number.isSafeInteger(stack.count)||stack.count<=0)return null;
@@ -304,7 +311,7 @@ export class PlayerInventory {
     this.changed();
   }
   openFurnace(entity) {
-    this.closeFurnace(); this.crafting.end(); this.furnace = entity;
+    this.closeChest(); this.closeFurnace(); this.crafting.end(); this.furnace = entity;
     for (let n = 0; n < 3; n++) Object.defineProperty(this.slots, FURNACE_INPUT + n, {
       configurable: true, enumerable: true, get: () => entity.slots[n], set: value => { entity.slots[n] = value; },
     });
@@ -314,6 +321,18 @@ export class PlayerInventory {
     if (!this.furnace) return;
     for (let n = FURNACE_INPUT; n <= FURNACE_OUTPUT; n++) delete this.slots[n];
     this.slots.length = 50; this.furnace = null;
+  }
+  openChest(chest) {
+    this.closeFurnace(); this.closeChest(); this.crafting.end(); this.chest = chest;
+    for (let i=0; i<chest.size; i++) Object.defineProperty(this.slots,CHEST_START+i,{
+      configurable:true, enumerable:true, get:()=>chest.slot(i), set:stack=>chest.setSlot(i,stack),
+    });
+    this.changed();
+  }
+  closeChest() {
+    if (!this.chest) return;
+    this.chest = null;
+    this.slots.length = 50;
   }
   takeFurnaceOutputTo(index) {
     const out = this.furnace?.slots[2], target = this.slots[index];

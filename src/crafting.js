@@ -139,7 +139,7 @@ export class CraftingSession {
     return recipeLayout(this.ghostRecipe, this.size).map(input => {
       if (!input) return null;
       const choices = [...this.items.keys()].filter(id => ingredientMatches(id, input, this.items));
-      const id = choices.find(id => (counts.get(id) ?? 0) >= input.count) ?? choices[0];
+      const id = choices.find(id => (counts.get(id) ?? 0) >= input.count) ?? choices.find(id => counts.has(id)) ?? choices[0];
       const missing = (counts.get(id) ?? 0) < input.count;
       if (!missing) counts.set(id, counts.get(id) - input.count);
       return { id, count: input.count, missing };

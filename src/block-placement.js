@@ -81,8 +81,7 @@ export class BlockPlacement {
     const hit = controller.targetBlock(controller.player, yaw, pitch);
     const farm = useFarmItem(controller, hit, use, yaw);
     if (farm.handled) {
-      const effect = item.tool?.type === 'axe' ? 'log.strip'
-        : { light:'fire.ignite', fertilize:'farm.grow', shear:'pumpkin.carve' }[item.use];
+      const effect = { light:'fire.ignite', fertilize:'farm.grow', shear:'pumpkin.carve' }[item.use];
       if (farm.success && (effect || item.crop || item.use === 'plant.cocoa')) world.onSound?.(effect ?? 'farm.plant',hit);
       return farm.success;
     }

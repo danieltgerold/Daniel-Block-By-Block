@@ -11,7 +11,7 @@ const woods = WOOD_FAMILIES.map(([id]) => id);
 const masonry = ['stone', 'cobblestone', 'mossy.cobblestone', 'stone.bricks', 'mossy.stone.bricks',
   'bricks', 'nether.bricks', 'red.nether.bricks', 'sandstone', 'quartz', 'purpur', 'obsidian', 'glass'];
 const buildingFamilies = [...woods, ...masonry];
-const buildingForms = ['', 'log', 'wood', 'stripped.log', 'stripped.wood', 'planks', 'stairs', 'slab', 'wall', 'fence', 'fence.gate', 'door', 'trapdoor'];
+const buildingForms = ['', 'log', 'wood', 'planks', 'stairs', 'slab', 'wall', 'fence', 'fence.gate', 'door', 'trapdoor'];
 const colors = ['white', 'light.gray', 'gray', 'black', 'brown', 'red', 'orange', 'yellow', 'lime', 'green',
   'cyan', 'light.blue', 'blue', 'purple', 'magenta', 'pink'];
 const tiers = ['wood', 'stone', 'iron', 'gold', 'diamond'];

@@ -29,7 +29,7 @@ export function useLivingItem(controller, yaw, pitch, { hand, slot, stack, item 
   return { handled: true, success: true };
 }
 export function useFarmItem(controller, hit, { hand, slot, item }, yaw) {
-  if (!hit || !item || !item.crop && !['light','fertilize','shear','plant.cocoa'].includes(item.use) && item.tool?.type !== 'axe') return pass;
+  if (!hit || !item || !item.crop && !['light','fertilize','shear','plant.cocoa'].includes(item.use)) return pass;
   const { inventory, world } = controller;
   const { x, y, z, normal } = hit;
   const block = world.blockAt(x, y, z);
@@ -45,10 +45,6 @@ export function useFarmItem(controller, hit, { hand, slot, item }, yaw) {
     if (world.hasBlock(nx,y,nz)) return fail;
     const facing = normal.x ? normal.x > 0 ? 'west' : 'east' : normal.z > 0 ? 'north' : 'south';
     return world.setBlock(nx,y,nz,'cocoa.pod',{facing}) ? success() : fail;
-  }
-  if (item.tool?.type === 'axe' && block?.definition.stripsTo) {
-    if (!world.setBlock(x,y,z,block.definition.stripsTo,block.state)) return fail;
-    damageSlot(controller,slot); return success(false);
   }
   if (item.use === 'shear' && block?.id === 'pumpkin') {
     const facing = normal.y ? oppositeFacing(facingFromYaw(yaw))

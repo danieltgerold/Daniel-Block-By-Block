@@ -66,6 +66,8 @@ export class HostedSimulation {
     this.owner=this.members.get(state.owner);
     this.owner.aim={...restored.view};
     this.world.getPlayers=()=>this.present().map(member=>member.controller.player);
+    this.world.getMobSpawningPlayers=()=>this.present().map(member=>member.controller.player);
+    this.world.getMobEncounterPlayers=()=>this.present().filter(m=>!m.controller.vitals.dead).map(m=>m.controller.player);
     this.world.getLivingPlayers=()=>this.present().filter(m=>!m.controller.vitals.dead).map(m=>m.controller.player);
     this.world.getPlayerTargets=()=>this.present().filter(m=>m.controller.gameMode==='survival'&&!m.controller.vitals.dead&&!m.controller.sleeping).map(m=>m.controller.player);
     this.world.getPlayerTarget=at=>this.closest(this.world.getPlayerTargets(),at);
@@ -103,8 +105,8 @@ export class HostedSimulation {
     }
     return best;
   }
-  present() { return [...this.members.values()].filter(m=>m.online || m.id===this.state.owner); }
-  get players() { return this.present().filter(m=>m.online); }
+  present() { return this.players.filter(m=>!m.waitingToEnter); }
+  get players() { return [...this.members.values()].filter(m=>m.online); }
   get bans() { return Object.entries(this.state.bans).map(([id,name])=>({id,name})); }
   add(id,base,existing) {
     const known=this.state.profiles[id];
@@ -123,6 +125,7 @@ export class HostedSimulation {
     member.breaking=new BlockBreaking({controller,world:this.world,getAim:controller.getAim,canInteract});
     member.placement=new BlockPlacement({controller,world:this.world,getAim:controller.getAim,canInteract,onUse:block=>{
       if(block.definition.interaction==='bed') { trySleep(controller,block,message=>this.reply(member,message)); return true; }
+      if(block.definition.interaction==='chest') { this.openChest(member,block); return true; }
       if(block.definition.interaction==='crafting.table'||block.definition.interaction==='furnace') {
         this.mode(member,'inventory');
         if(block.definition.interaction==='furnace') {
@@ -153,7 +156,7 @@ export class HostedSimulation {
     this.state.profiles[id]={...known,name,role,base,key:this.state.key};
     return member;
   }
-  connect(id,base,send,close,{rename=false}={}) {
+  connect(id,base,send,close,{rename=false,waitingToEnter=false}={}) {
     if(Object.hasOwn(this.state.bans,id)) throw new SessionTermination('banned','You are banned from this world.');
     if(id!==this.state.owner && this.players.filter(p=>p.role!=='owner'&&p.id!==id).length>=PLAYER_LIMIT-1) throw new SessionTermination('full','This world is full.');
     if(!this.state.profiles[id] && Object.keys(this.state.profiles).length>=256) throw new Error('This world has reached its profile limit.');
@@ -169,7 +172,7 @@ export class HostedSimulation {
       this.mode(member,'ready');
       previous?.('replaced','This profile connected from another tab.');
     }
-    member.online=true; member.send=send; member.close=close;
+    member.online=true; member.waitingToEnter=waitingToEnter; member.send=send; member.close=close;
     member.ack=member.received=0;
     member.reportedTick=this.tickId;
     this.baseline(member);
@@ -189,7 +192,10 @@ export class HostedSimulation {
     if(announce) { this.system(member.name+' left the world.'); this.roster(); }
   }
   remember(m) {
-    this.state.profiles[m.id]={...this.state.profiles[m.id],name:m.name,role:m.role,player:playerState(m.controller),aim:m.aim};
+    const profile={...this.state.profiles[m.id],name:m.name,role:m.role,aim:m.aim};
+    if(m===this.owner)delete profile.player; // The owner already has a world-level player snapshot.
+    else profile.player=playerState(m.controller);
+    this.state.profiles[m.id]=profile;
   }
   send(packet) { for(const m of this.players) m.send(packet); }
   roster() {
@@ -216,11 +222,33 @@ export class HostedSimulation {
   mode(m,next) {
     if(!modes.has(next) || m.mode===next) return;
     if(m.mode==='inventory'){
+      m.chestSession?.unsubscribe(); m.chestSession=null;
       m.controller.inventory.close();m.furnaceAt=null;m.inventoryDirty=true;
     }
     if(m.mode==='playing'&&next!=='playing')this.resetMotion(m);
     m.mode=next;
     if(next!=='playing') {m.attackHeld=m.useHeld=false;m.placement.release(true);m.pressAims.length=0;m.controller.pause({preserveMomentum:true});m.queue.length=0;m.lastCommand=null;}
+  }
+  openChest(member, at) {
+    const chest = this.world.chests.open(at), controller = member.controller;
+    if (!chest || !this.world.chests.canUse(chest,controller.eyePosition(),controller.effective.reach)) return;
+    this.mode(member,'inventory');
+    const token = (member.chestSerial ?? 0) + 1;
+    member.chestSerial = token;
+    const unsubscribe = chest.subscribe(() => { if (chest.removed) this.closeChest(member); });
+    member.chestSession = {chest,token,unsubscribe};
+    controller.inventory.openChest(chest);
+    member.send?.({type:'openInventory',chest:{token,slots:chest.snapshot()}});
+  }
+  closeChest(member) {
+    const opened = member.chestSession;
+    if (!opened) return;
+    this.mode(member,'ready');
+    member.send?.({type:'closeChest',token:opened.token});
+  }
+  chestInReach(member) {
+    const {controller,chestSession} = member;
+    return this.world.chests.canUse(chestSession.chest,controller.eyePosition(),controller.effective.reach);
   }
   resetMotion(member) {
     member.epoch=this.epochPrefix+'-'+(++this.motionSerial);
@@ -314,7 +342,7 @@ export class HostedSimulation {
     if(packet.type==='settings' && m.mode==='menu') return this.settings(m,packet);
     if(packet.type==='respawn' && c.vitals.dead){c.respawn();this.mode(m,'ready');return;}
     if(packet.type==='wake' && c.sleeping){c.leaveBed();return;}
-    if(packet.type==='inventory') return this.inventoryAction(m,packet.method,packet.args);
+    if(packet.type==='inventory') return this.inventoryAction(m,packet.method,packet.args,packet.chestToken);
     if(packet.type==='sign'&&m.mode==='sign'&&m.signAt){
       const at=m.signAt,block=this.world.blockAt(at.x,at.y,at.z);
       const validLines=lines=>Array.isArray(lines)&&lines.length<=4&&lines.every(line=>text(line,96));
@@ -356,7 +384,7 @@ export class HostedSimulation {
     if(key==='randomTickSpeed'&&validRandomTickSpeed(value))this.world[key]=value;
     else if(Object.hasOwn(WORLD_RULE_DEFAULTS,key)&&typeof WORLD_RULE_DEFAULTS[key]==='boolean'&&typeof value==='boolean')this.world[key]=value;
   }
-  inventoryAction(m,method,args) {
+  inventoryAction(m,method,args,chestToken) {
     if(typeof method!=='string'||!Array.isArray(args)||args.length>5||m.controller.vitals.dead)return;
     const {inventory:inv,gameMode}=m.controller, [a,b,c]=args;
     if(method==='select'&&['playing','inventory'].includes(m.mode)&&Number.isInteger(a)&&a>=-1&&a<=9)return inv.select(a);
@@ -367,9 +395,13 @@ export class HostedSimulation {
     }
     if(m.mode!=='inventory')return;
     if(m.furnaceAt&&!inv.furnace?.removed&& !nearby(m.controller.player,m.furnaceAt,12)){this.mode(m,'ready');return;}
-    const valid=i=>slot(i)&&inv.isSlot(i);
+    if (m.chestSession) {
+      if (!this.chestInReach(m)) { this.closeChest(m); return; }
+      if (chestToken!==m.chestSession.token || method.startsWith('craft.') || method.startsWith('creative.')) return;
+    } else if (chestToken!==undefined) return;
+    const valid=i=>inv.isSlot(i);
     if(method==='click'&&valid(a)&&(b===0||b===2))return inv.click(a,b);
-    if(method==='drag'&&Array.isArray(a)&&a.length<=53&&a.every(valid)&&(b===0||b===2))return inv.drag(a,b);
+    if(method==='drag'&&Array.isArray(a)&&a.length<=(inv.chest?41+inv.chest.size:53)&&a.every(valid)&&(b===0||b===2))return inv.drag(a,b);
     if(method==='shift'&&valid(a))return inv.shift(a);
     if(method==='shiftMatching'&&ITEMS.has(a)&&typeof b==='boolean'&&typeof c==='boolean')return inv.shiftMatching(a,b,c);
     if(method==='collect'&&ITEMS.has(a))return inv.collect(a);
@@ -446,7 +478,8 @@ export class HostedSimulation {
     }
     for(const m of players){
       if(m.mode==='background')continue;
-      if(m.rev-m.reportedRev>=8 || m.lastSent-m.reportedTick>=IN_FLIGHT_TICKS){
+      if (m.chestSession && !this.chestInReach(m)) this.closeChest(m);
+      if(m.rev-m.reportedRev>=8){
         m.behind=true;continue;
       }
       const c=m.controller,at=c.player;
@@ -475,6 +508,10 @@ export class HostedSimulation {
       if(distinct('lastVitals',vitals))changes.vitals=vitals;
       const furnace=c.inventory.furnace?.toJSON();
       if(furnace&&distinct('lastFurnace',furnace))changes.furnace=furnace;
+      if (m.chestSession) {
+        const chest = {token:m.chestSession.token,slots:m.chestSession.chest.snapshot()};
+        if (distinct('lastChest',chest)) changes.chest=chest;
+      }
       const target=m.breaking.target;
       const breaking=target?{...position(target),progress:m.breaking.progress}:null;
       if(distinct('lastBreaking',breaking))changes.breaking=breaking;
@@ -492,6 +529,9 @@ export class HostedSimulation {
         changes.sleeping=c.sleeping??null;m.lastSleeping=Boolean(c.sleeping);
       }
       if(Object.keys(changes).length>2){changes.rev=++m.rev;m.send(changes);}
+      // The next snapshot supersedes skipped poses. Keep ordered changes
+      // flowing while a slow browser catches up on snapshot acknowledgments.
+      if(m.lastSent-m.reportedTick>=IN_FLIGHT_TICKS)continue;
       const boats=[...this.world.boats.entities].filter(e=>nearby(e,at)).map(({id,wood,x,y,z,yaw,leftPhase,rightPhase,hurtTicks,hurtSign,damage})=>
         ({id,wood,x,y,z,yaw,leftPhase,rightPhase,hurtTicks,hurtSign,damage}));
       const activeMobs=this.world.mobs.active.filter(e=>nearby(e,at)).map(mobPose);

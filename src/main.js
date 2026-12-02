@@ -15,6 +15,7 @@ import { MobRenderer } from './mob-renderer.js';
 import { BoatRenderer } from './boat-renderer.js';
 import { ImpactAudio } from './impact-audio.js';
 import { BackgroundMusic } from './background-music.js';
+import { CaveAmbience } from './cave-ambience.js';
 import { connectAudioSettings } from './audio-settings.js';
 import { PlayerMotionAudio } from './movement-audio.js';
 import { PrimedTntRenderer } from './explosion-visuals.js';
@@ -37,7 +38,7 @@ import { GameMenu } from './game-menu.js';
 import { CompanionPanel } from './companion-ui.js';
 import { TitleMenu } from './title-menu.js';
 import { WorldSaveQueue, WorldStore } from './world-store.js';
-import { captureWorld, DEFAULT_WORLD_VIEW, downloadWorld } from './world-save.js';
+import { captureWorld, DEFAULT_WORLD_VIEW, downloadWorld, trimLegacySavedMobs } from './world-save.js';
 import { PlayerInventory } from './inventory.js';
 import { SignEditor, SignTextRenderer } from './wood-sign-ui.js';
 import { textureIcon } from './block-icons.js';
@@ -77,6 +78,8 @@ let pitch = -0.12;
 let active = false;
 let enteredPlay = false;
 let previousTime = null;
+const performanceProfile=new URLSearchParams(location.search).get('profile');
+
 let cameraMode = 0;
 let developerMode = false;
 const pumpkinMask=document.createElement('img');
@@ -183,7 +186,7 @@ function refreshSkinPreview() {
     skinPreview ??= new InventoryPreview(previewCanvas, new PlayerInventory());
     applyPlayerSkin(skinPreview.model,skinPreference.texture);
     setSkyLoss(0);
-    skinPreview.render();
+    skinPreview.render(true);
   } catch { previewCanvas.setAttribute('aria-label', '3D skin preview unavailable on this device'); }
 }
 skinSelectButton.addEventListener('click', () => {
@@ -269,6 +272,18 @@ copyActiveWorldKey.addEventListener('click',async()=>{
 
 const titleMenu = new TitleMenu(document, {
   store: worldStore, onPlay: enterWorld, onHost: hostWorld,
+  recoverHosted: async (record,endActive) => multiplayer.request('recover',{
+    worldId:record.id,revision:record.revision,endActive,
+  },await hostingCredential(record)),
+  needsHostedDelete: record => Boolean(record.deleting || record.online || record.hosted
+    || record.hosted === undefined && multiplayer.storedCredential()),
+  onDeleteHosted: async record => {
+    const token = await hostingCredential(record);
+    let result;
+    try { result = await multiplayer.request('delete',{worldId:record.id},token); }
+    catch (error) { throw Object.assign(new Error(`${error.message} The local save is still available to export.`),{code:error.code}); }
+    if (!result.deleted && !result.missing) throw new Error('The server did not confirm deletion. The local save is still available to export.');
+  },
   onlineName,
   onJoin:async(key,name)=>{
     const next=await multiplayer.connect(key,name,{rename:true});
@@ -284,17 +299,31 @@ const titleMenu = new TitleMenu(document, {
 });
 
 async function hostWorld(record,snapshot) {
-  record=await worldStore.beginHosting(record);
+  const token = await multiplayer.profile(), owner = await hostOwner(token);
+  if (record.hostOwner && record.hostOwner !== owner) throw new Error('Use the profile that previously hosted this world.');
+  record=await worldStore.beginHosting(record,owner);
   const name=chatUI.profile.player.displayName;
-  const result=await multiplayer.request('host',{worldId:record.id,revision:record.revision,snapshot,name});
+  const result=await multiplayer.request('host',{worldId:record.id,revision:record.revision,
+    snapshot:trimLegacySavedMobs(snapshot),name});
   if(result.snapshot) {
-    await worldStore.finishHosting(record,result.snapshot);
+    await worldStore.finishHosting(record,trimLegacySavedMobs(result.snapshot));
     await titleMenu.loadSlots();
     titleMenu.show('worlds');
     titleMenu.slotStatus.textContent='The hosted save was recovered. You can open or host it again.';
     return;
   }
   openOnline({...await multiplayer.connect(result.key,name),record});
+}
+async function hostOwner(token) {
+  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+async function hostingCredential(record) {
+  const token = multiplayer.storedCredential();
+  if (!token || record.hostOwner && record.hostOwner !== await hostOwner(token)) {
+    throw Object.assign(new Error('The original hosting profile is unavailable. The local save is still available to export.'),{code:'credential'});
+  }
+  return token;
 }
 function openOnline(next) {
   next.channel.onDisconnect=message=>{
@@ -310,14 +339,18 @@ function readOnlineSession() {
 async function recoverOnlineSession() {
   const saved=readOnlineSession();
   if(!saved)return;
+  let record;
+  if(saved.record){
+    try {
+      record=(await worldStore.list()).find(r=>r.id===saved.record.id&&r.revision===saved.record.revision&&r.online&&!r.deleting);
+      if(!record){forgetOnline();return;}
+    } catch { return; }
+  }
   titleMenu.show('multiplayer');
   await titleMenu.run(titleMenu.onlineStatus,async()=>{
     try {
       const next=await multiplayer.connect(saved.key,saved.name);
-      if(saved.record){
-        const found=(await worldStore.list()).find(r=>r.id===saved.record.id&&r.online);
-        if(found)next.record=found;
-      }
+      if(record)next.record=record;
       openOnline(next);
     } catch(error) {
       if(error.code)forgetOnline();
@@ -335,7 +368,7 @@ function beginOnlinePlay(next) {
   activeWorldKey.hidden=false;
   activeWorldKey.querySelector('strong').textContent=channel.key;
   copyActiveWorldKey.textContent='Copy World Key';
-  quitButton.textContent=channel.role==='owner'&&next.record?'Save & End Session':'Leave World';
+  quitButton.textContent=channel.role==='owner'&&next.record?'Save & Quit':'Leave World';
   rememberOnline(next);
   updateMenu();
   channel.attach(next,{chatUI,inventoryUI,scene,
@@ -394,6 +427,7 @@ function connectWorld() {
       return true;
     }
     if (block.definition.interaction === 'furnace') { chatUI.openFurnace(world.furnaceAt(block.x, block.y, block.z)); return true; }
+    if (block.definition.interaction === 'chest') { chatUI.openChest(world.chests.open(block)); return true; }
     if (block.definition.interaction !== 'crafting.table') return false;
     chatUI.openInventory(3);
     return true;
@@ -448,7 +482,7 @@ function connectWorld() {
 
 function enterWorld(next) {
   if (!renderer) {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer = new THREE.WebGLRenderer({ canvas, powerPreference: 'high-performance' });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
   }
   canvas.hidden = false;
@@ -458,6 +492,7 @@ function enterWorld(next) {
   inventoryPreview ??= new InventoryPreview(document.getElementById('inventory-preview'), next.controller.inventory);
   applyPlayerSkin(inventoryPreview.model,skinPreference.texture);
   session = next;
+  next.caveAmbience = new CaveAmbience();
   ({ world, controller } = next);
   controller.developerMode = developerMode;
   ({ yaw, pitch } = next.view ?? DEFAULT_WORLD_VIEW);
@@ -568,12 +603,12 @@ async function saveSession({ automatic = false, quit = false } = {}) {
   }
 }
 
-async function endOnlinePlay(current,{requestEnd=false}={}) {
-  if(current.quitting||(!requestEnd&&!current.confirmedSave))return;
+async function endOnlinePlay(current) {
+  if(current.quitting||!current.record||current.channel.role!=='owner')return;
   current.quitting=true;quitButton.disabled=true;gameMenu.panel.inert=true;
   try {
     current.confirmedSave??=await multiplayer.request('end',{worldId:current.record.id,key:current.channel.key});
-    await worldStore.finishHosting(current.record,current.confirmedSave.snapshot);
+    await worldStore.finishHosting(current.record,trimLegacySavedMobs(current.confirmedSave.snapshot));
     if(session===current)leaveWorld();
   } catch(error) {
     showSaveError(error.message||'Could not synchronize the hosted save. Try again.');
@@ -585,7 +620,7 @@ async function endOnlinePlay(current,{requestEnd=false}={}) {
 quitButton.addEventListener('click', () => {
   if(chatUI.mode!=='menu')return;
   if(!session.channel)saveSession({quit:true});
-  else if(session.channel.role==='owner'&&session.record)endOnlinePlay(session,{requestEnd:true});
+  else if(session.channel.role==='owner'&&session.record)endOnlinePlay(session);
   else leaveWorld();
 });
 document.getElementById('retry-world-save').addEventListener('click',()=>{
@@ -674,8 +709,10 @@ function resizeRenderer() {
   // Reserve the hotbar slot height plus its border, bottom offset and a gap.
   sizeFirstPersonView(emptyHand,width,height,Math.min(38,.077*width)+27);
   const preferred = renderPreferences.pixelRatio(window.devicePixelRatio);
-  renderer.setPixelRatio(visualQuality?.pixelRatio(preferred) ?? preferred);
-  renderer.setSize(width,height,false);
+  const ratio = visualQuality?.pixelRatio(preferred) ?? preferred;
+  if (renderer.getPixelRatio()!==ratio || canvas.width!==Math.floor(width*ratio) || canvas.height!==Math.floor(height*ratio)) {
+    renderer.setDrawingBufferSize(width,height,ratio);
+  }
 }
 window.addEventListener('resize', resizeRenderer);
 new ResizeObserver(resizeRenderer).observe(canvas);
@@ -696,7 +733,7 @@ function animate(time) {
   impactAudio.listener = { x,y:y+controller.eyeHeight,z,yaw };
   const preferredRatio = renderPreferences.pixelRatio(window.devicePixelRatio);
   const { processingMs:chunkMs, uploadBytes, drawCalls } = chunks.stats;
-  visualQuality.recordFrame(time, {
+  if(performanceProfile!=='fixed')visualQuality.recordFrame(time,{
     active: ['playing','ready'].includes(chatUI.mode) && !document.hidden && document.hasFocus(),
     chunkMs, uploadBytes, drawCalls:drawCalls.opaque+drawCalls.cutout+drawCalls.blend, renderMs,
     pixelRatio:preferredRatio, renderDistance:renderPreferences.appliedRenderDistance,
@@ -704,20 +741,40 @@ function animate(time) {
   if (renderer.getPixelRatio()!==visualQuality.pixelRatio(preferredRatio)) resizeRenderer();
   const dt = previousTime === null ? 0 : (time - previousTime) / 1000;
   previousTime = time;
-  if(session.channel)session.channel.frame(Math.min(dt,.2),yaw,pitch,active,time);
+  if (active && !controller.vitals.dead && !controller.vitals.eyesUnderwater && impactAudio.volume > 0
+    && session.caveAmbience.update(Math.min(dt,.25),world,impactAudio.listener)) {
+    const angle = Math.random() * Math.PI * 2;
+    impactAudio.play('ambient.cave',{x:x+5*Math.cos(angle),y:y+controller.eyeHeight,z:z+5*Math.sin(angle)});
+  }
+  const simulationStarted=performanceProfile?performance.now():0;
+  if(session.channel){
+    session.channel.frame(Math.min(dt,.2),yaw,pitch,active,time);
+    world.light.tick(256);
+  }
   else if(gameSimulationRunning(chatUI.mode))controller.update(dt,{yaw,pitch,gameplayEnabled:active});
   if (chatUI.mode === 'companion' && time >= nextCompanionUpdate) {
     companionPanel.update();
     nextCompanionUpdate = time + 100;
   }
+  const simulationMs=performanceProfile?performance.now()-simulationStarted:0;
   applyRenderDistance();
   const position = refreshWorldView();
   chatUI.updateVisibility();
   const renderStarted=performance.now();
+  if(performanceProfile){renderer.info.autoReset=false;renderer.info.reset();}
   renderPlayerScene(renderer, scene, camera, controller.sleeping || controller.vitals.dead ? null : emptyHand, cameraMode, sky.skyScene,
     showScreenFlames ? screenFlames : null);
   renderMs=performance.now()-renderStarted;
-  if (inventoryUI.isOpen && !controller.inventory.furnace && (inventoryUI.creative.active
+  if(performanceProfile)window.dispatchEvent(new CustomEvent('templecraft-frame',{detail:{
+    time,dt:dt*1000,simulationMs,renderMs,chunkMs:chunks.stats.processingMs,buildMs:chunks.stats.buildMs??chunks.stats.processingMs,
+    prepareMs:chunks.stats.prepareMs,
+    uploadMs:chunks.stats.uploadMs??null,uploadBytes:chunks.stats.uploadBytes,draws:renderer.info.render.calls,
+    geometries:renderer.info.memory.geometries,loaded:chunks.stats.loadedChunks,pending:chunks.stats.pendingJobs??0,
+    dropped:controller.drops.piles.length,mobs:world.mobs.active.length,quality:visualQuality.settings.name,
+    renderDistance:visualQuality.distance(renderPreferences.appliedRenderDistance),pixelRatio:renderer.getPixelRatio(),
+  }}));
+  if (!session.channel && controller.inventory.chest && !world.chests.canUse(controller.inventory.chest,controller.eyePosition(),controller.effective.reach)) chatUI.closeInventory();
+  if (inventoryUI.isOpen && !controller.inventory.furnace && !controller.inventory.chest && (inventoryUI.creative.active
     ? inventoryUI.creative.tab === 'inventory' : controller.inventory.crafting.size === 2)) {
     setSkyLoss(0);
     inventoryUI.preview.render();
@@ -738,12 +795,16 @@ function refreshWorldView() {
   position.animation.deathProgress = reaction.deathProgress;
   const visibleInventory = controller.deathEquipment ?? controller.inventory;
   updateCrosshair(crosshair, chatUI.mode, cameraMode);
-  animatePlayerModel(playerModel, position, position.animation, cameraMode, visibleInventory);
-  syncEquipment(playerModel, visibleInventory, position.animation);
-  updateEmptyHand(emptyHand, position.animation, visibleInventory);
   const playerLight = { x: position.x, y: position.y + position.eyeHeight, z: position.z };
-  shadeEntity(playerModel, world, playerLight);
-  shadeEntity(emptyHand.scene, world, playerLight);
+  if (cameraMode === 0) {
+    playerModel.visible=false;
+    updateEmptyHand(emptyHand, position.animation, visibleInventory);
+    shadeEntity(emptyHand.scene, world, playerLight);
+  } else {
+    animatePlayerModel(playerModel, position, position.animation, cameraMode, visibleInventory);
+    syncEquipment(playerModel, visibleInventory, position.animation);
+    shadeEntity(playerModel, world, playerLight);
+  }
   const bed = controller.sleeping;
   if (bed) {
     const [dx,,dz] = DIRECTIONS[bed.facing];
@@ -771,7 +832,7 @@ function refreshWorldView() {
     updateTerrainFlame(fire);
   }
   const entityAlpha=session.channel?.alpha??controller.accumulator/.05;
-  session.channel?.replica.render(entityAlpha);
+  session.channel?.replica.render(entityAlpha,camera,visualQuality.settings.animationStep);
   // Camera pose/FOV must be current before entity culling, including F5 changes.
   droppedRenderer.update(controller.drops, entityAlpha, camera, visualQuality);
   fallingRenderer.update(world.falling, entityAlpha, camera);

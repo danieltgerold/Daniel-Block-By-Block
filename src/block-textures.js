@@ -10,6 +10,7 @@ import { TRAPDOOR_SPRITES } from './oak-pine-trapdoor-art.js';
 import { WILDLANDS_SPRITES } from './wildlands-art.js';
 import { FLOWER_DYE_SPRITES } from './flower-dye-art.js';
 import { BOAT_SPRITES } from './templecraft-boat-art.js';
+import { CHEST_FACES, CHEST_PALETTE } from './chest-art.js';
 export const BLOCK_TEXTURES = new Map();
 function tile(id, palette, paint) {
   const indices = new Uint8Array(256);
@@ -154,6 +155,9 @@ for (const face of ['side', 'top', 'front', 'lit']) tile(`furnace.${face}`, ['#9
   else { r(3, 3, 10, 3, 3); r(3, 9, 10, 5, 3); r(4, 4, 8, 1, 1); if (face === 'lit') { r(4, 11, 8, 2, 4); r(6, 10, 1, 1, 4); r(10, 10, 1, 1, 4); } }
   r(1, 1, 14, 1, 2);
 });
+for (const [face, rows] of Object.entries(CHEST_FACES)) {
+  tile('chest.' + face, CHEST_PALETTE, rect => paintRows(rect, rows));
+}
 const workbenchWood = ['#bf8d55', '#583b28', '#d8a56d', '#94633c', '#efc38a', '#775034'];
 tile('crafting.top', workbenchWood, r => {
   r(0, 0, 16, 16, 1);

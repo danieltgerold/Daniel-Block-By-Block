@@ -48,7 +48,7 @@ export class RecipeRegistry {
     this.recipes.set(recipe.id, recipe);
     if (definition.dyeArmor) this.leatherDyeRecipes.set(recipe.output.id, recipe);
     for (const size of grids) {
-      this.grids.get(size).push(recipe);
+      if (!recipe.hidden) this.grids.get(size).push(recipe);
       if (definition.dyeArmor) continue;
       const key = `${size}:${count}`; if (!this.byCount.has(key)) this.byCount.set(key, []);
       this.byCount.get(key).push(recipe);
@@ -115,6 +115,7 @@ export function recipeLayout(recipe, size) {
   return layout;
 }
 export const RECIPES = new RecipeRegistry();
+const anyPlanks = { group: 'planks' };
 // Register once both ingredients exist; the iron content unlocks this recipe.
 export const BUCKET_RECIPE = Object.freeze({ id: 'bucket', type: 'shaped', pattern: ['I I', ' I '],
   key: { I: 'iron.ingot' }, output: { id: 'bucket', count: 1 }, name: 'Bucket', category: 'materials', grids: [3] });
@@ -123,15 +124,17 @@ export function registerBucketRecipe(items) {
 }
 for (const wood of ['oak', 'pine']) RECIPES.register({ id: `${wood}.planks`, type: 'shapeless',
   ingredients: [`${wood}.log`], output: { id: `${wood}.planks`, count: 4 }, name: `${wood === 'oak' ? 'Oak' : 'Pine'} Planks`, category: 'building', grids: [2, 3] });
-RECIPES.register({ id: 'sticks', type: 'shaped', pattern: ['P', 'P'], key: { P: { group: 'planks' } },
+RECIPES.register({ id: 'sticks', type: 'shaped', pattern: ['P', 'P'], key: { P: anyPlanks },
   output: { id: 'stick', count: 4 }, name: 'Sticks', category: 'materials', grids: [2, 3] });
-RECIPES.register({ id: 'crafting.table', type: 'shaped', pattern: ['PP', 'PP'], key: { P: { group: 'planks' } },
+RECIPES.register({ id: 'crafting.table', type: 'shaped', pattern: ['PP', 'PP'], key: { P: anyPlanks },
   output: { id: 'crafting.table', count: 1 }, name: 'Crafting Table', category: 'building', grids: [2, 3] });
 for (const wood of ['oak', 'pine']) for (const [part, pattern, count] of [['slab', ['PPP'], 6], ['fence', ['PSP', 'PSP'], 3], ['door', ['PP', 'PP', 'PP'], 3]]) {
   RECIPES.register({ id: `${wood}.${part}`, type: 'shaped', pattern, key: { P: `${wood}.planks`, S: 'stick' },
     output: { id: `${wood}.${part}`, count }, name: `${wood === 'oak' ? 'Oak' : 'Pine'} ${part[0].toUpperCase() + part.slice(1)}`, category: 'building', grids: [3] });
 }
 RECIPES.register({ id: 'furnace', type: 'shaped', pattern: ['CCC', 'C C', 'CCC'], key: { C: 'cobblestone' }, output: { id: 'furnace', count: 1 }, name: 'Furnace', category: 'building', grids: [3] });
+RECIPES.register({ id:'chest', type:'shaped', pattern:['PPP','P P','PPP'], key:{P:anyPlanks},
+  output:{id:'chest',count:1}, name:'Chest', category:'building', grids:[3] });
 for (const wood of ['oak', 'pine']) RECIPES.register({ id: `${wood}.stairs`, type: 'shaped', pattern: ['P  ', 'PP ', 'PPP'], key: { P: `${wood}.planks` },
   output: { id: `${wood}.stairs`, count: 4 }, name: `${wood === 'oak' ? 'Oak' : 'Pine'} Stairs`, category: 'building', grids: [3] });
 const shaped=(id,pattern,key,output,count=1,category='building')=>RECIPES.register({id,type:'shaped',pattern,key,output:{id:output,count},category});
@@ -140,18 +143,17 @@ for (const [wood] of WOOD_FAMILIES) shaped(`${wood}.trapdoor`, ['PPP', 'PPP'], {
 for (const [wood] of WOOD_FAMILIES) {
   for (const part of ['log','wood','stripped.log','stripped.wood']) {
     if (part === 'log' && RECIPES.recipes.has(`${wood}.planks`)) continue;
-    RECIPES.register({id:`${wood}.planks.from.${part}`,type:'shapeless',ingredients:[`${wood}.${part}`],output:{id:`${wood}.planks`,count:4}});
+    RECIPES.register({id:`${wood}.planks.from.${part}`,type:'shapeless',ingredients:[`${wood}.${part}`],output:{id:`${wood}.planks`,count:4},hidden:part.startsWith('stripped.')});
   }
   const P = `${wood}.planks`, S = 'stick';
   shaped(`${wood}.wood`,['LL','LL'],{L:`${wood}.log`},`${wood}.wood`,3);
-  shaped(`${wood}.stripped.wood`,['LL','LL'],{L:`${wood}.stripped.log`},`${wood}.stripped.wood`,3);
   for (const [part,pattern,count] of [['slab',['PPP'],6],['stairs',['P  ','PP ','PPP'],4],['door',['PP','PP','PP'],3],
     ['fence',['PSP','PSP'],3],['fence.gate',['SPS','SPS'],1],
     ['sign',['PPP','PPP',' S '],3]]) {
     const id = `${wood}.${part}`;
     if (!RECIPES.recipes.has(id)) shaped(id,pattern,{P,S},id,count);
   }
-  shaped(`${wood}.hanging.sign`,['C C','LLL','LLL'],{C:'chain',L:`${wood}.stripped.log`},`${wood}.hanging.sign`,6);
+  shaped(`${wood}.hanging.sign`,['C C','LLL','LLL'],{C:'chain',L:`${wood}.log`},`${wood}.hanging.sign`,6);
 }
 shaped('tnt',['GSG','SGS','GSG'],{G:'gunpowder',S:'sand'},'tnt');
 shaped('paper',['CCC'],{C:'sugar.cane'},'paper',3,'materials');
@@ -182,7 +184,7 @@ for (const [one, two, output] of [['blue','green','cyan'], ['green','white','lim
 }
 for (const color of Object.keys(DYE_COLORS)) {
   const wool = woolIdForColor(color), bed = bedIdForColor(color), dye = color + '.dye', carpet = color + '.carpet';
-  shaped('bed.' + wool, ['WWW', 'PPP'], { W: wool, P: { group: 'planks' } }, bed);
+  shaped('bed.' + wool, ['WWW', 'PPP'], { W: wool, P: anyPlanks }, bed);
   shaped(carpet, ['WW'], { W: wool }, carpet, 3);
   shaped(color + '.stained.glass', ['GGG', 'GDG', 'GGG'], { G: 'glass', D: dye }, color + '.stained.glass', 8);
   for (const [group, output] of [['wool', wool], ['beds', bed], ['carpets', carpet]]) {
@@ -219,7 +221,7 @@ for(const [mineral,,,,hardness,item] of MINERALS)if(hardness){
 }
 const patterns={pickaxe:['MMM',' S ',' S '],axe:['MM','MS',' S'],shovel:['M','S','S'],hoe:['MM',' S',' S'],sword:['M','M','S']};
 for(const [material] of TOOL_MATERIALS)for(const type of TOOL_TYPES) {
-  const M=material==='wood'?{group:'planks'}:material==='stone'?'cobblestone':material==='diamond'?'diamond':`${material}.ingot`;
+  const M=material==='wood'?anyPlanks:material==='stone'?'cobblestone':material==='diamond'?'diamond':`${material}.ingot`;
   shaped(`${material}.${type}`,patterns[type],{M,S:'stick'},`${material}.${type}`,1,'tools');
 }
 shaped('shears',[' I','I '],{I:'iron.ingot'},'shears',1,'tools');

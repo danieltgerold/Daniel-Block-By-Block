@@ -3,6 +3,7 @@ import { DIFFICULTIES } from './difficulty.js';
 import { ITEMS } from './inventory.js';
 import { CREATION_RULES, GAME_MODES, WORLD_TYPES } from './local-worlds.js';
 import { MOB_TYPES } from './mob-system.js';
+import { ANIMAL_RECORD_VERSION, compactMobSave, isSavedCompanion, validAnimalGroups } from './animal-records.js';
 import { MovementController } from './movement.js';
 import { VoxelWorld } from './voxel-world.js';
 import { WOOD_FAMILIES } from './wood-families.js';
@@ -10,7 +11,7 @@ import { validRandomTickSpeed } from './world-clock.js';
 import { supportedGenerator, WORLD_VERSION } from './world-migration.js';
 
 const FORMAT = 'templecraft-world';
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 2;
 export const DEFAULT_WORLD_VIEW = Object.freeze({ yaw:0, pitch:-.12 });
 const axes = ['x','y','z'];
 const velocity = ['vx','vy','vz'];
@@ -29,6 +30,8 @@ const rulesAreValid = value => has(value, Object.keys(CREATION_RULES), item=>typ
   && validRandomTickSpeed(value.randomTickSpeed);
 const furnace = data => object(data) && array(data.slots, stack) && data.slots.length===3
   && has(data, ['burnTime','burnDuration','cookTime'], whole);
+const chest = data => object(data) && array(data.slots,stack) && data.slots.length===27
+  && [null,-1,1].includes(data.partner ?? null);
 
 function validateWorld(world) {
   return Object.hasOwn(WORLD_TYPES, world.type)
@@ -38,8 +41,11 @@ function validateWorld(world) {
     && (world.type==='generated' ? world.terrain.layers.length===0 : world.terrain.layers.length>0)
     && rulesAreValid(world) && whole(world.difficulty) && Boolean(DIFFICULTIES[world.difficulty]) && whole(world.dayTime)
     && array(world.edits, edit=>cell(edit) && (edit.id===null || BLOCK_TYPES.has(edit.id)) && object(edit.state)
-      && (edit.furnace===undefined || edit.id==='furnace' && furnace(edit.furnace)))
+      && (edit.furnace===undefined || edit.id==='furnace' && furnace(edit.furnace))
+      && (edit.chest===undefined || edit.id==='chest' && chest(edit.chest)))
     && object(world.mobs) && array(world.mobs.entities, mob=>point(mob) && whole(mob.id) && MOB_TYPES.includes(mob.type))
+    && (world.mobs.animalFormat===undefined || world.mobs.animalFormat===ANIMAL_RECORD_VERSION
+      && world.mobs.entities.every(mob=>isSavedCompanion(mob.type)) && validAnimalGroups(world.mobs.animalChunks))
     && array(world.boats, boat=>point(boat) && axes.every(axis=>Number.isSafeInteger(Math.floor(boat[axis])))
       && has(boat, velocity, Number.isFinite) && whole(boat.id) && boat.id>0 && woods.has(boat.wood) && Number.isFinite(boat.yaw))
     && object(world.falling) && array(world.falling.pending, cell)
@@ -61,7 +67,7 @@ function validatePlayer(player) {
 
 function validateSnapshot(snapshot) {
   if (!object(snapshot) || snapshot.format!==FORMAT) throw new Error('Choose a Templecraft world export.');
-  if (snapshot.version!==SAVE_VERSION || !supportedGenerator(snapshot.generatorVersion)
+  if (![1,SAVE_VERSION].includes(snapshot.version) || !supportedGenerator(snapshot.generatorVersion)
     || snapshot.world?.version!==WORLD_VERSION
     || snapshot.world.generatorVersion!==undefined && snapshot.world.generatorVersion!==snapshot.generatorVersion) throw new Error('This world save version is unsupported.');
   if (typeof snapshot.name!=='string' || !snapshot.name.trim() || snapshot.name.length>64
@@ -79,8 +85,15 @@ export function captureWorld(session, view = session.view ?? DEFAULT_WORLD_VIEW)
     gameMode:session.controller.gameMode, lastPlayed:Date.now(), view:{ yaw:view.yaw, pitch:view.pitch }, world, player });
 }
 
+export function trimLegacySavedMobs(snapshot) {
+  const { mobs } = snapshot.world;
+  const compact=compactMobSave(mobs,snapshot.player);
+  if (snapshot.version===SAVE_VERSION && compact===mobs) return snapshot;
+  return {...snapshot,version:SAVE_VERSION,world:{...snapshot.world,mobs:compact}};
+}
+
 export function restoreWorld(snapshot) {
-  validateSnapshot(snapshot);
+  snapshot = trimLegacySavedMobs(validateSnapshot(snapshot));
   const world=new VoxelWorld();
   world.load({ ...snapshot.world, generatorVersion:snapshot.generatorVersion });
   const pendingDrops=world.pendingDrops.splice(0);
@@ -98,11 +111,11 @@ export function parseWorldExport(text) {
   let data;
   try { data=JSON.parse(text); }
   catch { throw new Error('This world save is not valid JSON.'); }
-  return validateSnapshot(data);
+  return trimLegacySavedMobs(validateSnapshot(data));
 }
 
 export function downloadWorld(document, snapshot) {
-  const file=new Blob([JSON.stringify(snapshot)], { type:'application/json' });
+  const file=new Blob([JSON.stringify(trimLegacySavedMobs(snapshot))], { type:'application/json' });
   const url=URL.createObjectURL(file);
   const link=document.createElement('a');
   const safeName=snapshot.name.trim().replace(/[^\p{L}\p{N} _-]+/gu,'-');

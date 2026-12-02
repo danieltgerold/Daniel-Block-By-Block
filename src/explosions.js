@@ -127,13 +127,13 @@ export class Explosions {
     };
     const players=world.getLivingPlayers?.() ?? (world.isPlayerAlive?.()===false ? [] : world.getPlayers?.()??[]);
     for(const player of players) collect(player, 'player', () => playerBounds(player), player.eyeOffset ?? 1.62);
-    for (const mob of world.mobs.entities) if (mob.alive && mob !== source) {
+    for (const mob of world.mobs.nearby(origin,range)) if (mob.alive && mob !== source) {
       collect(mob, 'mob', () => mob.bounds, mob.definition.eyeHeight ?? mob.height * .85);
     }
     for (const tnt of this.primed) collect(tnt, 'tnt', () => playerBounds(tnt, radius, radius * 2), radius);
     const drops = world.droppedItems;
     const dropHits = [];
-    for (const pile of drops?.piles ?? []) {
+    for (const pile of drops?.nearby?.(origin,range)??drops?.piles??[]) {
       collect(pile, 'drop', () => playerBounds(pile, .125, .25), .25 * .85, dropHits);
     }
     const affected = terrain ? affectedBlocks(world, origin, power) : [];

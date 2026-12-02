@@ -66,3 +66,9 @@ export function shadeEntity(object,world,position,hurt=false,distant=false) {
     node.material = entityMaterial(baseOf.get(node.material) ?? node.material,light,hurt,distant);
   });
 }
+
+export function disposeOwnedEntityMaterial(material) {
+  for (const variant of variants.get(material)?.values() ?? []) variant.dispose();
+  variants.delete(material);
+  material.dispose();
+}

@@ -96,6 +96,9 @@ span.item-icon { background: var(--item-color, #d9dfcd); }
 .table-view .crafting-area { margin: 0 auto; }
 .crafting-arrow { font-size: 20px; }
 .furnace-view .crafting-area, .furnace-view #inventory-armor, .furnace-view #inventory-preview, .furnace-view .offhand-area { display: none; }
+.chest-view .inventory-top { display: none; }
+.chest-area { margin-bottom: 12px; }
+.chest-area h2 { margin: 0 0 6px; font-size: 1em; }
 .furnace-area { margin: 0 auto; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .furnace-inputs { display: grid; gap: 7px; justify-items: center; }
 .furnace-area .inventory-slot { width: 44px; height: 44px; }

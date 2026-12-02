@@ -71,7 +71,7 @@ export class WorldStore {
       read(slots.get(slot), occupied => {
         if (occupied) throw new Error('This slot is full. Free a slot before creating or importing a world.');
         const id = globalThis.crypto.randomUUID?.() ?? globalThis.crypto.getRandomValues(new Uint32Array(4)).join('-');
-        const record = summary({ slot, id, revision:0 }, snapshot, snapshot.lastPlayed);
+        const record = summary({ slot, id, revision:0, hosted:false }, snapshot, snapshot.lastPlayed);
         slots.add(record);
         snapshots.add(snapshot, id);
         finish(record);
@@ -79,24 +79,26 @@ export class WorldStore {
     });
   }
 
-  beginHosting(expected) {
+  beginHosting(expected, hostOwner) {
     return this.transaction('readwrite', (slots, _, read, finish) => {
       read(slots.get(expected.slot), current => {
         sameRevision(current, expected);
+        if (current.deleting) throw new Error('Finish deleting this world before hosting it.');
         if (current.online) return finish(current);
-        const record = { ...current, revision:current.revision+1, online:true };
+        const record = { ...current, revision:current.revision+1, online:true, hostOwner };
         slots.put(record); finish(record);
       });
     }, ['slots']);
   }
 
-  finishHosting(expected, snapshot) {
+  finishHosting(expected, snapshot, {missing=false} = {}) {
     return this.transaction('readwrite', (slots, snapshots, read, finish) => {
       read(slots.get(expected.slot), current => {
         sameRevision(current, expected);
-        if (!current.online) throw new Error('This world is no longer hosted.');
-        const record=summary(current,snapshot,snapshot.lastPlayed);
+        if (!current.online || current.deleting) throw new Error('This world is no longer hosted.');
+        const record=summary({...current, hosted:missing ? current.hosted : true},snapshot,snapshot.lastPlayed);
         delete record.online;
+        if(missing && record.hosted===false)delete record.hostOwner;
         slots.put(record); snapshots.put(snapshot,record.id); finish(record);
       });
     });
@@ -119,7 +121,7 @@ export class WorldStore {
     return this.transaction('readwrite', (slots, snapshots, read, finish) => {
       read(slots.get(expected.slot), current => {
         sameRevision(current, expected);
-        if (current.online) throw new Error('End the hosted session before changing this slot.');
+        if (current.online || current.deleting) throw new Error('Finish the hosted operation before changing this slot.');
         change(current, snapshots, read, snapshot => {
           const record = summary(current, snapshot, snapshot.lastPlayed);
           slots.put(record);
@@ -130,11 +132,22 @@ export class WorldStore {
     });
   }
 
-  delete(expected) {
+  beginHostedDelete(expected) {
+    return this.transaction('readwrite', (slots, _, read, finish) => {
+      read(slots.get(expected.slot), current => {
+        sameRevision(current, expected);
+        if (current.deleting) return finish(current);
+        const record = { ...current, deleting:true, revision:current.revision+1 };
+        slots.put(record); finish(record);
+      });
+    }, ['slots']);
+  }
+
+  delete(expected, hostedDeleted = false) {
     return this.transaction('readwrite', (slots, snapshots, read) => {
       read(slots.get(expected.slot), current => {
         sameRevision(current, expected);
-        if (current.online) throw new Error('End the hosted session before deleting this slot.');
+        if ((current.online || current.hosted || current.deleting) && !hostedDeleted) throw new Error('Delete the hosted copy before deleting this slot.');
         slots.delete(current.slot);
         snapshots.delete(current.id);
       });

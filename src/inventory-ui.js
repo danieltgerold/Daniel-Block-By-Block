@@ -1,4 +1,4 @@
-import { ITEMS, MAIN, HOTBAR, ARMOR, OFFHAND, CRAFT_START, CRAFT_OUTPUT, FURNACE_INPUT, FURNACE_FUEL, FURNACE_OUTPUT } from './inventory.js';
+import { ITEMS, MAIN, HOTBAR, ARMOR, OFFHAND, CRAFT_START, CRAFT_OUTPUT, FURNACE_INPUT, FURNACE_FUEL, FURNACE_OUTPUT, CHEST_START } from './inventory.js';
 import { BLOCK_TYPES } from './block-types.js';
 import { miningSpeedMultiplier } from './breaking-properties.js';
 import { remainingDurability, stackKey, usableDurability } from './stack-data.js';
@@ -72,6 +72,7 @@ export class InventoryUI {
       button.dataset.label = label; button.setAttribute('aria-label', label);
       parent.append(button); map.set(index, button);
     };
+    this.makeSlot = makeSlot;
     MAIN.forEach((i, n) => makeSlot(document.getElementById('inventory-main'), i, `Inventory ${n + 1}`, this.slotViews));
     HOTBAR.forEach((i, n) => {
       makeSlot(document.getElementById('inventory-hotbar'), i, `Hotbar ${n + 1}`, this.slotViews);
@@ -125,7 +126,8 @@ export class InventoryUI {
     this.render();
   }
   open(size = 2) {
-    this.inventory.closeFurnace(); this.book.furnaceInventory = null; this.root.classList.remove('furnace-view');
+    this.inventory.closeChest(); this.inventory.closeFurnace(); this.book.furnaceInventory = null;
+    this.root.classList.remove('furnace-view','chest-view');
     this.isOpen = true; this.root.hidden = false; this.hotbar.hidden = true;
     this.creativeOpen = size === 2 && this.getGameMode() === 'creative';
     this.root.classList.toggle('table-view', size === 3);
@@ -138,9 +140,11 @@ export class InventoryUI {
   }
   close() {
     this.creative.reset(); this.creativeOpen = false;
+    this.chestUnsubscribe?.(); this.chestUnsubscribe = null;
     this.furnaceUnsubscribe?.(); this.furnaceUnsubscribe = null; this.book.furnaceInventory = null;
     this.gesture = null; this.hovered = null; this.hoveredRecipe = null; this.lastClick = null;
     this.inventory.close(); this.isOpen = false; this.root.hidden = true;
+    this.root.classList.remove('chest-view');
     this.document.activeElement?.blur();
     this.cursorView.hidden = true; this.preview?.reset();
     this.tooltip.hidden = true;
@@ -152,6 +156,21 @@ export class InventoryUI {
     this.book.furnaceInventory = this.inventory; this.inventory.openFurnace(entity);
     this.furnaceUnsubscribe = entity.subscribe(() => { if (entity.removed) this.onClose(); else this.render(); });
     this.book.reset(); this.render();
+  }
+  openChest(chest) {
+    this.creativeOpen = false; this.creative.reset();
+    this.book.root.hidden = true; this.panel.classList.remove('book-open');
+    this.root.classList.remove('furnace-view','table-view'); this.root.classList.add('chest-view');
+    this.isOpen = true; this.root.hidden = false; this.hotbar.hidden = true;
+    this.hovered = null; this.gesture = null; this.lastClick = null; this.document.activeElement?.blur();
+    const grid = this.document.getElementById('chest-slots');
+    for (let i=0; i<chest.size; i++) if (!this.slotViews.has(CHEST_START+i)) {
+      this.makeSlot(grid,CHEST_START+i,`Chest slot ${i+1}`,this.slotViews);
+    }
+    this.document.getElementById('chest-label').textContent = chest.size===54 ? 'Double Chest' : 'Chest';
+    this.inventory.openChest(chest);
+    this.chestUnsubscribe = chest.subscribe(() => { if (chest.removed) this.onClose(); else this.render(); });
+    this.render();
   }
   updateTooltip() {
     const recipeId = !this.book.root.hidden && !this.hoveredRecipe?.hidden
@@ -207,7 +226,9 @@ export class InventoryUI {
     const double = event.button === 0 && this.lastClick?.button === 0 && this.lastClick?.index === i && now - this.lastClick.time < 250
       && this.lastClick.shift === event.shiftKey && id === this.lastClick.id;
     if (event.shiftKey) {
-      if (double && i >= FURNACE_INPUT) {
+      if (double && i >= CHEST_START) {
+        for (const index of this.inventory.chestIndices) if (this.inventory.slots[index]?.id===id) this.inventory.shift(index);
+      } else if (double && i >= FURNACE_INPUT) {
         for (const index of [FURNACE_INPUT, FURNACE_FUEL, FURNACE_OUTPUT]) if (this.inventory.slots[index]?.id === id) this.inventory.shift(index);
       } else if (double) this.inventory.shiftMatching(id, i < 9, i >= CRAFT_START && i < CRAFT_OUTPUT);
       else this.inventory.shift(i);
@@ -260,6 +281,10 @@ export class InventoryUI {
     const cloneDrag = this.gesture?.button === 1 && this.creative.active;
     const plan = this.gesture ? cloneDrag ? this.creative.model.fillPlan(this.gesture.indices) : this.inventory.dragPlan(this.gesture.indices, this.gesture.button) : new Map();
     for (const [index, button] of this.slotViews) {
+      if (index >= CHEST_START) {
+        button.hidden = !this.inventory.isSlot(index);
+        if (button.hidden) continue;
+      }
       if (index >= CRAFT_START && index < CRAFT_OUTPUT) {
         button.hidden = index >= CRAFT_START + this.inventory.crafting.size ** 2;
         button.disabled = !this.inventory.crafting.active;
@@ -281,6 +306,8 @@ export class InventoryUI {
     this.updateTooltip();
     if (!this.creative.active) this.book.render();
     const entity = this.inventory.furnace;
+    const chest = this.document.getElementById('chest-area');
+    if (chest) chest.hidden = !this.inventory.chest;
     this.document.getElementById('furnace-area').hidden = !entity;
     this.document.getElementById('furnace-flame').value = entity ? entity.burnTime / Math.max(1, entity.burnDuration) : 0;
     const fuelLevel = entity ? entity.burnTime / Math.max(1, entity.burnDuration) : 0;
@@ -292,6 +319,7 @@ export class InventoryUI {
   dispose() {
     if (this.isOpen) this.close();
     this.furnaceUnsubscribe?.();
+    this.chestUnsubscribe?.();
     this.unsubscribe();
     this.book.dispose();
     this.creative.dispose();

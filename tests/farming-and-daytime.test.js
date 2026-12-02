@@ -142,7 +142,7 @@ test('relative summoning bypasses obstruction, pigs suffocate only at their eyes
   assert.equal(command('/summon pig ~ ~ ~-3'), 'Summoned a pig.');
   const embedded = world.mobs.entities[0];
   assert.deepEqual([embedded.x, embedded.y, embedded.z], [.5, 4, -2.5]);
-  assert.equal(roundTrip(world).mobs.entities[0].x, .5);
+  assert.equal(roundTrip(world).mobs.save().animalChunks.length,0,'an animal from the other chunk has not been encountered');
   world.step(.05);
   assert.equal(embedded.health, 9);
   world.step(.05);
@@ -172,7 +172,11 @@ test('relative summoning bypasses obstruction, pigs suffocate only at their eyes
   assert.equal(world.mobs.entities.filter(mob => mob.baby).length, 1);
   assert.equal(mother.breedingCooldown, 6000);
   assert.equal(father.breedingCooldown, 6000);
-  assert.equal(roundTrip(world).mobs.entities.find(mob => mob.id === mother.id).breedingCooldown, 6000);
+  const fresh=roundTrip(world);
+  fresh.getPlayers=()=>[controller.player];
+  fresh.mobs.tick();
+  assert.ok(fresh.mobs.entities.length>0);
+  assert.ok(fresh.mobs.entities.every(mob=>!mob.baby&&mob.breedingCooldown===0));
   assert.equal(mother.definition.feed(mother, world), false);
 });
 

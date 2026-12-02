@@ -53,6 +53,7 @@ export function commandCompletions(text) {
       .filter(option => option.toLowerCase().startsWith(argument.toLowerCase())).map(option => '/gamerule ' + option);
   }
   if (command?.action === 'give') return /\s/.test(argument) ? [] : [...ITEMS.keys()]
+    .filter(id => ITEMS.get(id).creativeVisible !== false)
     .filter(id => id.startsWith(argument.toLowerCase()) || argument.toLowerCase() === 'bed' && ITEMS.get(id).tags?.includes('beds'))
     .map(id => `/give ${id} `);
   if (!command?.setting || /\s/.test(argument)) return [];
@@ -129,7 +130,7 @@ export function applyCommand(service, text) {
     return;
   }
   if (command.action === 'give') {
-    if (!ITEMS.has(args[0])) { service.reply('Unknown item ID. Use /give <item> [quantity]; Tab lists matching IDs.'); return; }
+    if (!ITEMS.has(args[0]) || ITEMS.get(args[0]).creativeVisible === false) { service.reply('Unknown item ID. Use /give <item> [quantity]; Tab lists matching IDs.'); return; }
     if (args.length > 2 || (args[1] !== undefined && !/^\+?\d+$/.test(args[1])) || BigInt(args[1] ?? '1') <= 0n) {
       service.reply('Quantity must be a positive whole number. Use /give <item> [quantity].'); return;
     }

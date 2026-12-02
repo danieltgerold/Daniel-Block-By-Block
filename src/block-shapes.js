@@ -1,3 +1,4 @@
+import { CHEST_BOUNDS } from './chests.js';
 import { cropHeight } from './crop-data.js';
 import { BLOCK_TYPES } from './block-types.js';
 export const CUBE = Object.freeze([[0, 0, 0, 1, 1, 1]]);
@@ -161,6 +162,7 @@ export function wallState(block, world) {
 }
 export function blockBoxes(block, kind = 'collision', world = null) {
   const shapeType=block?.definition.collisionShape;
+  if (shapeType === 'chest') return [CHEST_BOUNDS];
   if (shapeType === 'ladder' && kind !== 'collision') {
     const facing = block.state.facing ?? 'north';
     return kind === 'render' ? ladderParts.map(box => turnWallBox(box,facing)) : verticalPanel[facing];
@@ -264,4 +266,8 @@ export function worldBoxes(block, kind = 'collision', world = null) {
     max: { x: block.x + b[3], y: block.y + b[4], z: block.z + b[5] }, block,
   }));
 }
-export function itemBlock(id) { return { id, x: 0, y: 0, z: 0, definition: BLOCK_TYPES.get(id), state: BLOCK_TYPES.get(id)?.defaultState ?? {} }; }
+export function itemBlock(id) {
+  const definition = BLOCK_TYPES.get(id);
+  const state = id==='chest' ? {facing:'south'} : definition?.defaultState ?? {};
+  return {id,x:0,y:0,z:0,definition,state};
+}

@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Box3, NearestFilter, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three';
 import { VoxelWorld } from '../src/voxel-world.js';
@@ -21,12 +21,17 @@ test('the 400th tick naturally spawns and renders pigs beside twelve saved sheep
   const random = () => ((seed = (Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
   const old = new VoxelWorld();
   const player = { x:.5,y:4,z:.5,size:1 };
+  const other = { ...player,x:16.5 };
+  old.getPlayers = () => [player,other];
   for (let n=0;n<12;n++) {
     assert.ok(old.mobs.spawn('sheep',{x:2.5+n*2,y:4,z:4.5}));
   }
-  old.mobs.tickCount = 399;
+  old.mobs.tickCount = 395;
   const world = new VoxelWorld({random});
   world.load(JSON.parse(JSON.stringify(old.save())));
+  world.getPlayers = () => [player,other];
+  assert.equal(world.mobs.entities.length,0);
+  tick(world,4);
   world.getPlayers = () => [player];
   for (let x=320;x<=512;x+=32) world.setBlock(x,4,320,'glowstone');
   assert.equal(world.mobs.entities.length,12);
@@ -154,8 +159,8 @@ test('shearing and the 40-tick graze update the same rig, including when the vie
   const snapshot = JSON.parse(JSON.stringify(world.save()));
   const restored = openWorld();
   restored.load(snapshot);
-  assert.equal(restored.mobs.entities[0].sheared,true);
-  assert.equal(restored.mobs.entities[0].woolColor,'brown');
+  assert.equal(restored.mobs.entities.length,0);
+  assert.ok(restored.mobs.save().animalChunks.some(([, , species])=>species.sheep?.length));
 
   tick(world);
   assert.equal(sheep.grazeTicks,40);

@@ -1,7 +1,6 @@
 ﻿import * as THREE from 'three';
-import { BLOCK_TYPES } from './block-types.js';
-import { BLOCK_TEXTURES, textureHasAlpha, texturePixels } from './block-textures.js';
-import { tintTexture } from './biome-terrain.js';
+import { BLOCK_TEXTURES, texturePixels } from './block-textures.js';
+export { terrainTile } from './terrain-tiles.js';
 import { getFaceMaterial } from './block-assets.js';
 import { litMaterial } from './daylight-material.js';
 
@@ -12,8 +11,7 @@ const layers=new Map();
 const materials=new Map();
 let atlases, palette;
 const fireLayer={value:0};
-const plant=id=>/^(carrot|wheat|potato)\.stage\.|\.stem\.|\.sapling$|^short\.grass$|^tall\.grass\.|^sugar\.cane$|^vine$/.test(id)
-  || BLOCK_TYPES.get(id)?.tags.includes('small.flowers');
+
 
 function prepareTiles() {
   if (atlases) return;
@@ -56,16 +54,6 @@ function prepareTiles() {
 
 export function updateTerrainFlame(texture) {
   if (atlases) fireLayer.value=layers.get(texture)??layers.get('fire');
-}
-
-export function terrainTile(id) {
-  prepareTiles();
-  const plantTile=plant(id), leaf=id.endsWith('.leaves'), fire=id==='fire';
-  const pass=BLOCK_TYPES.get(id)?.renderMode==='blend'?'blend'
-    : textureHasAlpha(id)?'cutout':'opaque';
-  return {pass, attributes:[layers.get(id)??layers.get('dirt'),
-    tintTexture(id)?(id==='grass.side'?2:1):0, plantTile?3:fire?4:leaf?1:id==='glass'?2:0,
-    Number(BLOCK_TYPES.get(id)?.lightEmission===15 || ['torch.placed','pumpkin.lit.front','fire'].includes(id))]};
 }
 
 export function terrainMaterial(pass, distant=false) {
