@@ -9,10 +9,23 @@ import { captureWorld, restoreWorld } from '../src/world-save.js';
 import { TIME_PRESETS, WORLD_RULE_DEFAULTS, validRandomTickSpeed } from '../src/world-clock.js';
 import { ITEMS } from '../src/inventory.js';
 import { SMELTING } from '../src/smelting.js';
+import { applyMovement, movementState, neutralCommand, validatedMovement } from '../src/multiplayer-movement.js';
+import { chunkKey, CHUNK_SIZE } from '../src/voxel-world.js';
 
 
-const modes = new Set(['ready','playing','menu','chat','inventory','death','sleeping','sign','companion']);
-const keys = new Set(['KeyW','KeyS','KeyA','KeyD','Space','ShiftLeft','KeyR']);
+const modes = new Set(['ready','playing','menu','chat','inventory','death','sleeping','sign','companion','background']);
+const chunkAt = value => Math.floor(value/CHUNK_SIZE);
+const cellChunk = at => chunkKey(chunkAt(at.x),chunkAt(at.z));
+const editData = ({x,y,z,id,state}) => {
+  if(id==='water'||id==='lava')return [x,y,z,Number(id==='lava'),(state.level??0)+8*Number(state.falling)];
+  return [x,y,z,id,Object.keys(state).length?state:undefined];
+};
+const INPUT_LIMIT=8;
+const AREA_RADIUS=9;
+const IN_FLIGHT_TICKS=16;
+export class SessionTermination extends Error {
+  constructor(code,message) {super(message);this.code=code;}
+}
 const slot = value=>Number.isInteger(value)&&value>=0&&value<=53;
 const text = (value,max)=>typeof value==='string'&&value.length<=max;
 const position = ({x,y,z})=>({x,y,z});
@@ -24,16 +37,28 @@ function visibleEquipment(inventory) {
   for(let index=36;index<=40;index++) slots[index]=inventory.slots[index];
   return slots;
 }
-const pose = entity => ({
-  ...position(entity),vx:entity.vx,vy:entity.vy,vz:entity.vz,eyeOffset:entity.eyeOffset,
-  animation:{...entity.animation},crouching:entity.crouching,flying:entity.flying,grounded:entity.grounded,burnTicks:entity.burnTicks,
-});
+function playerPose(member) {
+  const {player:p,vitals}=member.controller;
+  const {x,y,z,size,crouching,eyeOffset,animation,riding}=p;
+  return {id:member.id,x,y,z,size,crouching,eyeOffset,animation,seated:Boolean(riding),dead:vitals.dead};
+}
+
+function mobPose(mob) {
+  const {id,baby,sheared,woolColor,burnTicks,hurtTicks,health,gear,swelling,carried,effect,bodyPitch}=mob;
+  return {id,type:mob.definition.id,baby,sheared,woolColor,burnTicks,hurtTicks,health,gear,swelling,carried,effect,bodyPitch,...mob.pose()};
+}
+
+function dropPose(pile) {
+  return {id:pile.id,item:pile.item,x:pile.x,y:pile.y,z:pile.z,born:pile.born,phase:pile.phase,count:String(pile.count),stackData:pile.stackData};
+}
 export class HostedSimulation {
   constructor(state) {
     this.state=state;
     const restored=restoreWorld(state.snapshot);
     this.world=restored.world; this.drops=restored.controller.drops;
+    this.world.onlineSimulation=true;
     this.tickId=state.tick??0;
+    this.epochPrefix=crypto.randomUUID().slice(0,8);this.motionSerial=0;
     this.members=new Map();
     this.edits=new Map();
     this.events=[];
@@ -91,9 +116,9 @@ export class HostedSimulation {
     controller.drops=this.drops;
     if(!existing && known?.player) controller.loadPlayer(known.player);
     controller.player.networkId=id;
-    const member={ id,name,role,controller,aim:known?.aim??{yaw:0,pitch:-.12},mode:'ready',online:false,sequence:0,lastInput:this.tickId };
+    const member={ id,name,role,controller,aim:known?.aim??{yaw:0,pitch:-.12},mode:'ready',online:false,ack:0,received:0,queue:[],pressAims:[] };
     controller.getAim=()=>({yaw:controller.limitBoatAim(member.aim.yaw),pitch:member.aim.pitch});
-    controller.inventory.subscribe(()=>{ member.inventoryDirty=true; });
+    controller.inventory.subscribe(()=>{ member.inventoryDirty=true; member.equipmentDirty=true; });
     const canInteract=()=>member.online && member.mode==='playing' && !controller.vitals.dead && !controller.sleeping;
     member.breaking=new BlockBreaking({controller,world:this.world,getAim:controller.getAim,canInteract});
     member.placement=new BlockPlacement({controller,world:this.world,getAim:controller.getAim,canInteract,onUse:block=>{
@@ -113,8 +138,14 @@ export class HostedSimulation {
       }
       return false;
     }});
-    controller.onTick=()=>{member.breaking.tick();member.placement.tick();};
-    controller.onDeath=()=>this.mode(member,'death');
+    controller.onTick=()=>{
+      member.breaking.tick();
+      member.placement.tick(member.pressAims);
+      if(!controller.placementPresses)member.pressAims.length=0;
+    };
+    controller.onDeath=()=>{this.mode(member,'death');this.resetMotion(member);};
+    controller.onTeleport=()=>this.resetMotion(member);
+    controller.onRespawn=()=>this.resetMotion(member);
     const onDamage=controller.vitals.onDamage;
     controller.vitals.onDamage=event=>{onDamage?.(event);member.damage=event;};
     controller.onSleepChange=sleeping=>this.mode(member,sleeping?'sleeping':'ready');
@@ -122,20 +153,26 @@ export class HostedSimulation {
     this.state.profiles[id]={...known,name,role,base,key:this.state.key};
     return member;
   }
-  connect(id,base,send,close) {
-    if(Object.hasOwn(this.state.bans,id)) throw new Error('You are banned from this world.');
-    if(id!==this.state.owner && this.players.filter(p=>p.role!=='owner'&&p.id!==id).length>=PLAYER_LIMIT-1) throw new Error('This world is full.');
+  connect(id,base,send,close,{rename=false}={}) {
+    if(Object.hasOwn(this.state.bans,id)) throw new SessionTermination('banned','You are banned from this world.');
+    if(id!==this.state.owner && this.players.filter(p=>p.role!=='owner'&&p.id!==id).length>=PLAYER_LIMIT-1) throw new SessionTermination('full','This world is full.');
     if(!this.state.profiles[id] && Object.keys(this.state.profiles).length>=256) throw new Error('This world has reached its profile limit.');
+    const oldBase=this.state.profiles[id]?.base;
     const member=this.members.get(id)??this.add(id,base);
+    const known=this.state.profiles[id];
+    if(rename && oldBase!==base) {
+      member.name=assignedPlayerName(base,Object.entries(this.state.profiles).filter(([other])=>other!==id).map(([,p])=>p.name));
+      Object.assign(known,{name:member.name,base});
+    }
     if(member.online) {
       const previous=member.close;
       this.mode(member,'ready');
-      previous?.('This profile connected from another tab.');
+      previous?.('replaced','This profile connected from another tab.');
     }
-    member.online=true; member.send=send; member.close=close; member.sequence=0;
-    const {player,...world}=this.world.save();
-    send({type:'welcome',id,key:this.state.key,role:member.role,name:member.name,title:this.state.snapshot.name,
-      tick:this.tickId,world,player:playerState(member.controller),view:member.aim});
+    member.online=true; member.send=send; member.close=close;
+    member.ack=member.received=0;
+    member.reportedTick=this.tickId;
+    this.baseline(member);
     if(id!==this.state.owner) this.system(member.name+' joined the world.');
     this.roster();
     return member;
@@ -171,7 +208,7 @@ export class HostedSimulation {
       if(action==='ban') this.state.bans[target.id]=target.name;
       const kick=target.close;
       this.disconnect(target);
-      kick?.((action==='ban'?'You were banned from this world.':'You were kicked from this world.')+(reason?' '+reason.slice(0,150):''));
+      kick?.(action==='ban'?'banned':'kicked',(action==='ban'?'You were banned from this world.':'You were kicked from this world.')+(reason?' '+reason.slice(0,150):''));
       reply((action==='ban'?'Banned ':'Kicked ')+target.name+'.');
     }
     this.onModeration?.();
@@ -181,9 +218,69 @@ export class HostedSimulation {
     if(m.mode==='inventory'){
       m.controller.inventory.close();m.furnaceAt=null;m.inventoryDirty=true;
     }
+    if(m.mode==='playing'&&next!=='playing')this.resetMotion(m);
     m.mode=next;
-    if(next!=='playing') {m.attackHeld=m.useHeld=false;m.placement.release(true);m.controller.pause({preserveMomentum:true});}
+    if(next!=='playing') {m.attackHeld=m.useHeld=false;m.placement.release(true);m.pressAims.length=0;m.controller.pause({preserveMomentum:true});m.queue.length=0;m.lastCommand=null;}
   }
+  resetMotion(member) {
+    member.epoch=this.epochPrefix+'-'+(++this.motionSerial);
+    member.received=member.ack;
+    member.queue.length=0;member.lastCommand=null;member.pressAims.length=0;
+    member.controller.clearHeldInputs();
+  }
+
+  worldRules() {
+    return {difficulty:this.world.difficulty,raining:this.world.raining,
+      ...Object.fromEntries(Object.keys(WORLD_RULE_DEFAULTS).map(key=>[key,this.world[key]]))};
+  }
+
+  area(member,radius,limit=Infinity) {
+    const {x,z}=member.controller.player,cx=chunkAt(x),cz=chunkAt(z);
+    const center=chunkKey(cx,cz);
+    if(member.center!==center){
+      member.center=center;
+      for(const key of member.covered) {
+        const [xx,zz]=key.split(',').map(Number);
+        if(Math.max(Math.abs(xx-cx),Math.abs(zz-cz))>AREA_RADIUS)member.covered.delete(key);
+      }
+      member.areaRing=0;
+    }
+    const regions=[];
+    for(let ring=0;ring<=radius;ring++)for(let dz=-ring;dz<=ring;dz++)for(let dx=-ring;dx<=ring;dx++) {
+      if(Math.max(Math.abs(dx),Math.abs(dz))!==ring)continue;
+      const key=chunkKey(cx+dx,cz+dz);
+      if(member.covered.has(key))continue;
+      member.covered.add(key);
+      // An empty region also tells the client to remove edits it cached on an earlier visit.
+      if(this.world.chunkEdits.has(key)||member.sentRegions.has(key)){
+        const edits=[...this.world.editsInChunk(cx+dx,cz+dz)].map(editData);
+        regions.push([key,edits]);
+        if(edits.length)member.sentRegions.add(key);else member.sentRegions.delete(key);
+        if(regions.length>=limit)return regions;
+      }
+    }
+    if(radius===AREA_RADIUS)member.areaRing=AREA_RADIUS;
+    return regions;
+  }
+
+  baseline(member) {
+    // Reset the stream without replacing the hosted world or its key.
+    if(member.mode!=='sleeping'&&member.mode!=='death')this.mode(member,'ready');
+    this.resetMotion(member);
+    member.covered=new Set();member.sentRegions=new Set();member.center=null;member.areaRing=0;
+    member.rev=member.reportedRev=0;member.reportedTick=this.tickId;
+    member.lastSent=this.tickId;member.behind=false;
+    member.lastRules=null;member.lastSettings=null;member.lastVitals=null;member.lastFurnace=null;
+    member.lastBreaking=null;member.inventoryDirty=true;member.equipmentSeen=new Map();
+    const {world,tickId:tick}=this;
+    const header={version:this.state.snapshot.world.version,type:world.type,seed:world.seed,generatorVersion:world.generatorVersion,
+      terrain:{baseY:world.baseY,layers:world.layers},dayTime:world.clock.dayTime,...this.worldRules()};
+    const regions=this.area(member,2);
+    member.send({type:'welcome',id:member.id,key:this.state.key,role:member.role,name:member.name,title:this.state.snapshot.name,
+      tick,epoch:member.epoch,ack:member.ack,world:header,regions,player:playerState(member.controller),view:member.aim,
+      state:movementState(member.controller),mode:member.mode,sleeping:member.controller.sleeping});
+  }
+
   receive(m,packet) {
     this.actor=m;
     try { return this.handle(m,packet); } finally { this.actor=null; }
@@ -191,6 +288,15 @@ export class HostedSimulation {
   handle(m,packet) {
     if(!m.online || !packet || typeof packet!=='object') return;
     const c=m.controller;
+    if(packet.type==='received'){
+      if(Number.isSafeInteger(packet.tick)&&packet.tick>=m.reportedTick&&packet.tick<=m.lastSent
+          &&Number.isSafeInteger(packet.rev)&&packet.rev>=m.reportedRev&&packet.rev<=m.rev){
+        m.reportedTick=packet.tick;m.reportedRev=packet.rev;
+        if(m.behind&&m.mode!=='background')this.baseline(m);
+      }
+      return;
+    }
+    if(packet.type==='sync'){if(m.mode!=='background')this.baseline(m);return;}
     if(packet.type==='chat' && text(packet.text,512)){
       const message=packet.text.trim();
       if(!message) return;
@@ -199,7 +305,7 @@ export class HostedSimulation {
       return;
     }
     if(packet.type==='mode'){
-      if(['playing','ready','menu','chat'].includes(packet.mode)) this.mode(m,packet.mode);
+      if(['playing','ready','menu','chat','background'].includes(packet.mode)) this.mode(m,packet.mode);
       else if(packet.mode==='inventory' && ['ready','playing'].includes(m.mode) && !c.vitals.dead) {
         this.mode(m,'inventory'); if(c.gameMode!=='creative')c.inventory.crafting.begin(2);
       }
@@ -217,18 +323,27 @@ export class HostedSimulation {
       m.signAt=null;this.mode(m,'ready');return;
     }
     if(m.mode!=='playing' || c.vitals.dead || c.sleeping) return;
-    if(packet.type==='input' && Number.isSafeInteger(packet.sequence) && packet.sequence>m.sequence
-      && Number.isFinite(packet.yaw) && Number.isFinite(packet.pitch)) {
-      m.aim={yaw:Math.atan2(Math.sin(packet.yaw),Math.cos(packet.yaw)),pitch:Math.max(-1.56,Math.min(1.56,packet.pitch))};
-      m.sequence=packet.sequence;m.lastInput=this.tickId;
-    }
-    if(packet.type==='key' && keys.has(packet.code) && typeof packet.down==='boolean'){
-      m.lastInput=this.tickId;
-      if(packet.down)c.keyDown(packet.code);else c.keyUp(packet.code);
+    if(packet.type==='move' && packet.epoch===m.epoch) {
+      const cmd=validatedMovement(packet.command);
+      if(!cmd||cmd[0]<=m.received)return;
+      m.received=cmd[0];
+      if(m.queue.length>=INPUT_LIMIT)m.queue.shift();
+      m.queue.push(cmd);
     }
     if(packet.type==='action' && typeof packet.down==='boolean'){
+      const aim=validatedMovement([1,0,packet.yaw,packet.pitch,[]]);
+      if(aim)m.aim={yaw:aim[2],pitch:aim[3]};
+      m.lastAction=this.tickId;
       if(packet.action==='attack' && Boolean(m.attackHeld)!==packet.down) {m.attackHeld=packet.down;if(packet.down)m.breaking.press();else c.setMining(false);}
-      if(packet.action==='use' && Boolean(m.useHeld)!==packet.down) {m.useHeld=packet.down;if(packet.down)m.placement.press();else m.placement.release();}
+      if(packet.action==='use' && Boolean(m.useHeld)!==packet.down) {
+        m.useHeld=packet.down;
+        if(packet.down){
+          if(m.pressAims.length<INPUT_LIMIT && m.placement.press())m.pressAims.push(c.getAim());
+        } else {
+          m.placement.release(packet.cancel===true);
+          if(packet.cancel)m.pressAims.length=0;
+        }
+      }
       if(packet.action==='pick'&&packet.down)c.pickBlock(m.aim.yaw,m.aim.pitch);
     }
   }
@@ -277,50 +392,116 @@ export class HostedSimulation {
     if(method==='creative.destroy'&&typeof a==='boolean')return catalog.destroy(a);
     if(method==='creative.discardCursor'&&typeof a==='boolean')return catalog.discardCursor(a);
   }
-  tick() {
+  tick({publish=true}={}) {
     this.tickId++;
     const players=this.present();
     for(const m of players){
       this.actor=m;
-      if(this.tickId-m.lastInput>15 && m.mode==='playing') {m.attackHeld=m.useHeld=false;m.controller.clearHeldInputs();m.placement.release(true);}
-      m.controller.update(.05,{...m.aim,gameplayEnabled:m.online&&m.mode==='playing'});
-      m.controller.player.networkId=m.id;
+      const c=m.controller;
+      const active=m.online&&m.mode==='playing';
+      const cmd=active ? m.queue.shift() : null;
+      let movement;
+      if(cmd){
+        m.ack=cmd[0];m.lastCommand=cmd;m.lastApplied=this.tickId;
+        m.aim={yaw:cmd[2],pitch:cmd[3]};
+        movement=applyMovement(c,cmd);
+      } else if(active){
+        const previous=m.lastCommand;
+        const keep=previous&&this.tickId-m.lastApplied<=2;
+        movement=applyMovement(c,keep?[previous[0],previous[1],previous[2],previous[3],[]]:neutralCommand(m.aim.yaw,m.aim.pitch));
+        if(!keep&&this.tickId-Math.max(m.lastApplied??0,m.lastAction??0)>8) {
+          m.attackHeld=m.useHeld=false;
+          c.setMining(false);
+          m.placement.release(true);
+        }
+      }
+      c.update(.05,{...m.aim,...movement,gameplayEnabled:active});
+      c.player.networkId=m.id;
     }
     this.actor=null;
     this.world.step(.05);
     this.drops.step(null,{collectors:players.filter(m=>!m.controller.vitals.dead).map(({controller})=>controller)});
-    if(this.tickId%2===0)this.publish();
+    if(this.tickId%2===0)this.snapshotDue=true;
+    if(publish)this.flushSnapshots();
   }
+
+  flushSnapshots() {
+    if(!this.snapshotDue)return;
+    this.snapshotDue=false;
+    this.publish();
+  }
+
   publish() {
     const edits=[...this.edits.values()];this.edits.clear();
     const events=this.events.splice(0);
-    const bodies=this.players.map(m=>({id:m.id,name:m.name,...pose(m.controller.player),size:m.controller.size,
-      dead:m.controller.vitals.dead,slots:visibleEquipment(m.controller.inventory),selected:m.controller.inventory.selected}));
-    const entities=this.world.mobs.active.map(m=>({...m.save(),hurtTicks:m.hurtTicks,pose:m.pose()}));
-    const drops=this.drops.save();
-    const boatEntities=new Map([...this.world.boats.entities].map(boat=>[boat.id,boat]));
-    const boats=this.world.boats.save().map(at=> {
-      const boat=boatEntities.get(at.id);
-      return {...at,previous:boat.previous,leftPhase:boat.leftPhase,rightPhase:boat.rightPhase,hurtTicks:boat.hurtTicks,hurtSign:boat.hurtSign};
-    });
-    const arrows=this.world.arrows.entities.map(({shooter,...arrow})=>arrow);
-    const falling=this.world.falling.entities;
-    const primed=[...this.world.explosions.primed];
-    for(const m of this.players){
-      const c=m.controller, at=c.player;
-      const inventory=m.inventoryDirty ? c.inventory.save() : undefined;
-      m.inventoryDirty=false;
+    const players=this.players;
+    const customized=this.worldRules();
+    const rulesSignature=JSON.stringify(customized);
+    for(const player of players) {
+      if(player.equipmentDirty||!player.equipment){
+        player.equipment=visibleEquipment(player.controller.inventory);
+        player.equipmentVersion=(player.equipmentVersion??0)+1;
+        player.equipmentDirty=false;
+      }
+    }
+    for(const m of players){
+      if(m.mode==='background')continue;
+      if(m.rev-m.reportedRev>=8 || m.lastSent-m.reportedTick>=IN_FLIGHT_TICKS){
+        m.behind=true;continue;
+      }
+      const c=m.controller,at=c.player;
+      const [cx,cz]=[chunkAt(at.x),chunkAt(at.z)];
+      const center=chunkKey(cx,cz);
+      const regions=m.center!==center||m.areaRing<AREA_RADIUS ? this.area(m,2).concat(this.area(m,AREA_RADIUS,8)) : [];
+      const localEdits=[];
+      for(const edit of edits){
+        const key=cellChunk(edit);
+        if(m.covered.has(key)){
+          localEdits.push(editData(edit));
+          if(this.world.chunkEdits.has(key))m.sentRegions.add(key);
+        }
+      }
+      const changes={type:'changes',tick:this.tickId};
+      const distinct=(key,value,signature=JSON.stringify(value))=>{
+        if(m[key]===signature)return false;
+        m[key]=signature;return true;
+      };
+      if(regions.length)changes.regions=regions;
+      if(localEdits.length)changes.edits=localEdits;
+      if(distinct('lastRules',customized,rulesSignature))changes.rules=customized;
+      const settings={...c.settings,gameMode:c.gameMode};
+      if(distinct('lastSettings',settings))changes.settings=settings;
+      const vitals={...c.vitals.toJSON(),eyesUnderwater:c.vitals.eyesUnderwater,burnTicks:c.player.burnTicks};
+      if(distinct('lastVitals',vitals))changes.vitals=vitals;
       const furnace=c.inventory.furnace?.toJSON();
+      if(furnace&&distinct('lastFurnace',furnace))changes.furnace=furnace;
       const target=m.breaking.target;
       const breaking=target?{...position(target),progress:m.breaking.progress}:null;
-      const damage=m.damage;
-      m.damage=null;
-      m.send({type:'tick',tick:this.tickId,sequence:m.sequence,mode:m.mode,edits,events:events.filter(e=>!e.at||nearby(e.at,at,32)),
-        breaking,damage,eyesUnderwater:c.vitals.eyesUnderwater,riding:c.player.riding?.id,sleeping:c.sleeping,settings:c.settings,gameMode:c.gameMode,body:pose(at),vitals:c.vitals.toJSON(),inventory,furnace,
-        daytime:this.world.clock.dayTime,difficulty:this.world.difficulty,rules:Object.fromEntries(Object.keys(WORLD_RULE_DEFAULTS).map(k=>[k,this.world[k]])),
-        players:bodies.filter(p=>p.id!==m.id&&nearby(p,at)),mobs:entities.filter(e=>nearby(e,at)),
-        drops:{...drops,piles:drops.piles.filter(e=>nearby(e,at))},boats:boats.filter(e=>nearby(e,at)),
-        arrows:arrows.filter(e=>nearby(e,at)),falling:falling.filter(e=>nearby(e,at)),primed:primed.filter(e=>nearby(e,at))});
+      if(distinct('lastBreaking',breaking))changes.breaking=breaking;
+      if(m.inventoryDirty){changes.inventory=c.inventory.save();m.inventoryDirty=false;}
+      if(m.damage){changes.damage=m.damage;m.damage=null;}
+      const audible=events.filter(e=>!e.at||nearby(e.at,at,32));
+      if(audible.length)changes.events=audible;
+      const visible=players.filter(p=>p!==m&&nearby(p.controller.player,at));
+      const equipment=[];
+      for(const p of visible)if(m.equipmentSeen.get(p.id)!==p.equipmentVersion){
+        equipment.push([p.id,p.controller.inventory.selected,p.equipment]);m.equipmentSeen.set(p.id,p.equipmentVersion);
+      }
+      if(equipment.length)changes.equipment=equipment;
+      if(m.lastSleeping!==Boolean(c.sleeping)){
+        changes.sleeping=c.sleeping??null;m.lastSleeping=Boolean(c.sleeping);
+      }
+      if(Object.keys(changes).length>2){changes.rev=++m.rev;m.send(changes);}
+      const boats=[...this.world.boats.entities].filter(e=>nearby(e,at)).map(({id,wood,x,y,z,yaw,leftPhase,rightPhase,hurtTicks,hurtSign,damage})=>
+        ({id,wood,x,y,z,yaw,leftPhase,rightPhase,hurtTicks,hurtSign,damage}));
+      const activeMobs=this.world.mobs.active.filter(e=>nearby(e,at)).map(mobPose);
+      m.lastSent=this.tickId;
+      m.send({type:'snapshot',tick:this.tickId,epoch:m.epoch,ack:m.ack,queue:m.queue.length,state:movementState(c),daytime:this.world.clock.dayTime,
+        players:visible.map(playerPose),mobs:activeMobs,boats,dropTime:this.drops.time,
+        drops:this.drops.piles.filter(e=>nearby(e,at)).map(dropPose),
+        arrows:this.world.arrows.entities.filter(e=>nearby(e,at)).map(({shooter,...arrow})=>arrow),
+        falling:this.world.falling.entities.filter(e=>nearby(e,at)),
+        primed:[...this.world.explosions.primed].filter(e=>nearby(e,at))});
     }
   }
   checkpoint() {

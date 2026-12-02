@@ -6,9 +6,11 @@ import { WORLD_SLOTS } from './world-store.js';
 import { DEFAULT_DAY_TIME, WORLD_RULE_DEFAULTS, validRandomTickSpeed } from './world-clock.js';
 import { resolveSeed } from './generated-terrain.js';
 
+import { validateName } from './chat.js';
+
 export class TitleMenu {
-  constructor(document, { onPlay, onHost, onJoin, onSettings, store, random = Math.random }) {
-    Object.assign(this, { document, onPlay, onHost, onJoin, onSettings, store, random });
+  constructor(document, { onPlay, onHost, onJoin, onlineName, onSettings, store, random = Math.random }) {
+    Object.assign(this, { document, onPlay, onHost, onJoin, onlineName, onSettings, store, random });
     this.root = document.getElementById('title-menu');
     this.views = [...this.root.querySelectorAll('[data-title-view]')];
     this.form = document.getElementById('create-world');
@@ -53,8 +55,20 @@ export class TitleMenu {
       else if (button?.dataset.slotAction) this.slotAction(button.dataset.slotAction, Number(button.dataset.slot));
     });
     this.onlineStatus = document.getElementById('multiplayer-status');
-    document.getElementById('join-world-form')?.addEventListener('submit', event => {
-      event.preventDefault(); this.run(this.onlineStatus, () => this.onJoin(document.getElementById('join-world-key').value));
+    this.joinName=document.getElementById('join-player-name');
+    const nameError=document.getElementById('join-name-error');
+    const validate=()=>{
+      const result=validateName(this.joinName.value);
+      nameError.textContent=result.ok?'':result.error;
+      this.joinName.setAttribute('aria-invalid',String(!result.ok));
+      return result;
+    };
+    this.joinName?.addEventListener('input',validate);
+    document.getElementById('join-world-form')?.addEventListener('submit',event=>{
+      event.preventDefault();
+      const result=validate();
+      if(!result.ok){this.joinName.focus();return;}
+      this.run(this.onlineStatus,()=>this.onJoin(document.getElementById('join-world-key').value,result.name));
     });
     document.getElementById('enter-online-world')?.addEventListener('click', () => {
       const session = this.onlineSession;
@@ -247,6 +261,11 @@ export class TitleMenu {
   }
 
   show(page) {
+    if(page==='multiplayer'&&this.page!==page&&this.joinName) {
+      this.joinName.value=this.onlineName?.()??'';
+      this.joinName.setAttribute('aria-invalid','false');
+      this.document.getElementById('join-name-error').textContent='';
+    }
     if (page === 'title' && this.page !== 'title') {
       this.hosting=false;
       this.document.getElementById('title-splash').textContent =

@@ -212,7 +212,7 @@ export class ChatUI {
     const { code } = event, escape = event.key === 'Escape' || code === 'Escape';
     if (['menu', 'title-settings'].includes(this.mode) && this.gameMenu?.handleKeyDown(event)) { consume(event); return; }
     if (!this.controller) return;
-    if (this.mode === 'companion') return;
+    if (['companion','reconnecting'].includes(this.mode)) return;
     const debugKey = code === 'F3' || event.key === 'F3';
     const action = this.bindings.action(code, this.f3Held);
     if (this.mode === 'sleeping') {
@@ -317,7 +317,10 @@ export class ChatUI {
     if (inventoryAction(action)) this.inventoryUI?.gameplayKey(this.inventoryEvent(action, event));
     else if (!repeat) {
       this.heldInputs.set(code, action);
-      if (movementActions.has(action)) this.controller.keyDown(DEFAULT_BINDINGS[action]);
+      if(movementActions.has(action)){
+        if(this.service.multiplayer)this.service.multiplayer.inputKey(DEFAULT_BINDINGS[action],true);
+        else this.controller.keyDown(DEFAULT_BINDINGS[action]);
+      }
       else if (worldActions.has(action)) this.onGameAction(action, true);
       else if (action === 'camera') this.onCameraCycle();
       else if (action === 'hitboxes') this.onHitboxToggle();
@@ -331,7 +334,10 @@ export class ChatUI {
     const action = this.heldInputs.get(code);
     if (!action) return;
     this.heldInputs.delete(code);
-    if (movementActions.has(action)) this.controller.keyUp(DEFAULT_BINDINGS[action]);
+    if(movementActions.has(action)){
+      if(this.service.multiplayer)this.service.multiplayer.inputKey(DEFAULT_BINDINGS[action],false);
+      else this.controller.keyUp(DEFAULT_BINDINGS[action]);
+    }
     if (worldActions.has(action)) this.onGameAction(action, false);
   }
 
@@ -442,7 +448,7 @@ export class ChatUI {
     const age = time - this.lastMessageAt;
     const opacity = open ? 1 : Math.max(0, Math.min(1, 1 - (age - 10_000) / 1000));
     const panel = this.elements['chat-panel'];
-    const hidden = ['menu', 'death', 'title', 'title-settings'].includes(this.mode) || (!open && (this.service.messages.length === 0 || opacity === 0));
+    const hidden = ['menu', 'death', 'title', 'title-settings','reconnecting'].includes(this.mode) || (!open && (this.service.messages.length === 0 || opacity === 0));
     if(panel.hidden!==hidden)panel.hidden=hidden;
     if(panel.style.opacity!==String(opacity))panel.style.opacity=String(opacity);
   }

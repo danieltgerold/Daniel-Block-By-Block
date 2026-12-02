@@ -89,7 +89,7 @@ export class FluidSystem {
     if (!this.queue.has(due)) this.queue.set(due, new Map());
     this.queue.get(due).set(key, this.cells.get(key) ?? { x, y, z });
   }
-  changed(x, y, z) {
+  changed(x, y, z, {schedule=true}={}) {
     const key = keyOf(x, y, z), chunkKey = chunkOf(x, z), block = this.at(x, y, z);
     if (this.matches(block) && !block.generatedFluid) {
       if (!this.cells.has(key)) {
@@ -101,17 +101,26 @@ export class FluidSystem {
       const due = this.pending.get(key);
       if (due !== undefined) { this.queue.get(due)?.delete(key); if (this.queue.get(due)?.size === 0) this.queue.delete(due); this.pending.delete(key); }
     }
-    for (const [dx, dy, dz] of neighbors) this.schedule(x + dx, y + dy, z + dz);
+    if(schedule)for(const [dx,dy,dz] of neighbors)this.schedule(x+dx,y+dy,z+dz);
   }
-  tick() {
-    this.time++; const due = this.queue.get(this.time); if (!due) return;
-    this.queue.delete(this.time);
-    // Remove all due keys before mutation: a changed neighbor can now schedule
-    // a subsequent tick, but a newly-created cell cannot run in this batch.
-    for (const key of due.keys()) this.pending.delete(key);
-    this.lookups = new Map();
-    try { for (const at of due.values()) if (this.matches(this.at(at.x, at.y, at.z))) this.update(at.x, at.y, at.z); }
-    finally { this.lookups = null; } // Rebuild-local/tick-local caches never survive changes unobserved.
+  tick(budget=Infinity) {
+    this.time++;
+    if(!this.queue.size)return;
+    const ready=[];
+    // Scheduled times are inserted in increasing order. Leave unprocessed
+    // entries in the same buckets so a newer wave cannot overtake an old one.
+    for(const [scheduled,due] of this.queue) {
+      if(scheduled>this.time||ready.length>=budget)break;
+      for(const [key,at] of due) {
+        due.delete(key);this.pending.delete(key);ready.push(at);
+        if(ready.length>=budget)break;
+      }
+      if(!due.size)this.queue.delete(scheduled);
+    }
+    if(!ready.length)return;
+    this.lookups=new Map();
+    try {for(const at of ready)if(this.matches(this.at(at.x,at.y,at.z)))this.update(at.x,at.y,at.z);}
+    finally {this.lookups=null;}
   }
   open(x, y, z, down = false) {
     if (y < -64) return false;

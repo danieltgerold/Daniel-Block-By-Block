@@ -1,13 +1,14 @@
 import { DurableObject } from 'cloudflare:workers';
-import { HostedSimulation } from './hosted-simulation.js';
-import { MULTIPLAYER_PROTOCOL, createWorldKey, normalizeWorldKey } from '../src/multiplayer-commands.js';
+import { HostedSimulation, SessionTermination } from './hosted-simulation.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_SOCKET_PROTOCOL as protocol, createWorldKey, normalizeWorldKey } from '../src/multiplayer-commands.js';
 import { validateName } from '../src/chat.js';
 import { parseWorldExport } from '../src/world-save.js';
 
-const protocol = 'templecraft-v1';
 const maxSave = 6 * 1024 * 1024;
 const reply = (data, status = 200) => Response.json(data, { status });
-const fail = (error, status = 400) => reply({ error }, status);
+const fail = (error, status = 400, code) => reply({ error,code }, status);
+const incompatible='This game client is outdated. Refresh Templecraft and try again.';
+const packetLimit=96*1024;
 const room = (env, name) => env.HOSTED_WORLD.getByName(name);
 const directory = (env, name) => env.DIRECTORY.getByName(name);
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -45,12 +46,12 @@ export default {
       }
       const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
       const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map(value => value.trim());
-      if(upgrade && protocols?.[0]!==protocol)return fail('This game client is outdated. Refresh Templecraft and try again.',426);
+      if(upgrade && protocols?.[0]!==protocol)return fail(incompatible,426,'outdated');
       const token = upgrade && protocols?.[0] === protocol ? protocols[1] : request.headers.get('Authorization')?.split(' ')[1];
-      if (!tokenPattern.test(token ?? '')) return fail('Connect with a Templecraft profile first.', 401);
+      if (!tokenPattern.test(token ?? '')) return fail('Connect with a Templecraft profile first.', 401,'credential');
       const digest = await hash(token);
       const id = await directory(env, 'profiles-' + digest.slice(0, 2)).identify(digest);
-      if (!id) return fail('This profile credential is no longer valid.', 401);
+      if (!id) return fail('This profile credential is no longer valid.', 401,'credential');
       if (path === 'host' && request.method === 'POST') {
         const data = await readBody(request, maxSave);
         const name = validateName(data.name);
@@ -76,16 +77,21 @@ export default {
         return reply(await room(env, id + ':' + worldId).end(id, normalizeWorldKey(key)));
       }
       if ((path === 'join' && request.method === 'POST') || (path === 'socket' && upgrade)) {
-        const data = upgrade ? { key: url.searchParams.get('key'), name: url.searchParams.get('name') } : await readBody(request, 1024);
-        if(!upgrade && data.version!==MULTIPLAYER_PROTOCOL)return fail('This game client is outdated. Refresh Templecraft and try again.',426);
+        const data = upgrade ? { key: url.searchParams.get('key'), name: url.searchParams.get('name'),rename:url.searchParams.get('rename')==='1' } : await readBody(request, 1024);
+        if(!upgrade && data.version!==MULTIPLAYER_PROTOCOL)return fail(incompatible,426,'outdated');
         const key = normalizeWorldKey(data.key), name = validateName(data.name);
         if (!key || !name.ok) return fail('Enter a valid world key and player name.');
         const worldName = await directory(env, 'keys-' + key.slice(0, 2)).identify(key);
-        if (!worldName) return fail('This world key is invalid or its session has ended.', 404);
+        if(worldName?.ended)return fail('The owner saved and ended this session.',410,'ended');
+        if(!worldName)return fail('This world key is invalid.',404,'invalid-key');
         const hosted = room(env, worldName);
-        if (!upgrade) return reply(await hosted.joinable(id, key));
+        if (!upgrade) {
+          const result=await hosted.joinable(id,key);
+          if(result.error)return fail(result.error,result.code==='banned'?403:result.code==='ended'?410:409,result.code);
+          return reply(result);
+        }
         const internal = new URL('https://hosted-world/socket');
-        internal.searchParams.set('id', id); internal.searchParams.set('key', key); internal.searchParams.set('name', name.name);
+        internal.search=new URLSearchParams({id,key,name:name.name,version:MULTIPLAYER_PROTOCOL,rename:data.rename?'1':'0'});
         return hosted.fetch(new Request(internal, { headers: { Upgrade: 'websocket' } }));
       }
       return fail('Unknown multiplayer route.', 404);
@@ -102,16 +108,19 @@ export class Directory extends DurableObject {
   identify(key) { return this.ctx.storage.get(key); }
   async reserve(key, value) {
     return this.ctx.storage.transaction(async storage => {
-      if (await storage.get(key)) return false;
+      const previous=await storage.get(key);
+      if(previous && !(previous.ended && Date.now()-previous.ended>7*86400000)) return false;
       await storage.put(key, value);
       return true;
     });
   }
   release(key) { return this.ctx.storage.delete(key); }
+  end(key) { return this.ctx.storage.put(key,{ended:Date.now()}); }
 }
 
 export class HostedWorld extends DurableObject {
   sockets = new Map();
+  tickStats = { count:0, late:0, worst:0, queued:0, out:0, in:0 };
   constructor(ctx, env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
@@ -119,8 +128,12 @@ export class HostedWorld extends DurableObject {
       if (!this.state?.active) return;
       for (const socket of ctx.getWebSockets()) {
         const profile = socket.deserializeAttachment();
-        try { if(profile)this.attach(socket,profile); }
-        catch { socket.close(1008,'Session changed'); }
+        if(Number(profile?.version)!==MULTIPLAYER_PROTOCOL) {
+          this.terminal(socket,'outdated',incompatible);
+          continue;
+        }
+        try { this.attach(socket,profile); }
+        catch(error) { this.terminal(socket,error.code??'ended',error.message); }
       }
     });
   }
@@ -166,40 +179,54 @@ export class HostedWorld extends DurableObject {
     await this.writeCheckpoint(next);
     this.state = next;
     this.simulation = simulation;
-    this.simulation.onModeration = () => this.ctx.waitUntil(this.checkpoint().catch(console.error));
+    this.simulation.onModeration = () => this.scheduleCheckpoint();
     return { key };
   }
   joinable(id, key) {
-    if (!this.state?.active || key !== this.state.key) throw new Error('This world key is invalid or its session has ended.');
-    if (Object.hasOwn(this.state.bans, id)) throw new Error('You are banned from this world.');
-    this.simulation ??= new HostedSimulation(this.state);
-    return { title: this.state.snapshot.name, role: this.state.profiles[id]?.role ?? (id === this.state.owner ? 'owner' : 'guest') };
+    const result=(code,error)=>({code,error});
+    if(!this.state?.active||key!==this.state.key)return result('ended','The owner saved and ended this session.');
+    if(Object.hasOwn(this.state.bans,id))return result('banned','You are banned from this world.');
+    return {title:this.state.snapshot.name,role:this.state.profiles[id]?.role??(id===this.state.owner?'owner':'guest')};
+  }
+  terminal(socket,code,message) {
+    if(socket.readyState!==1)return;
+    socket.send(JSON.stringify({type:'terminal',code,error:message}));
+    socket.close(({banned:4403,kicked:4404,ended:4410,outdated:4406,replaced:4409,full:4429})[code]??4400,code);
   }
   fetch(request) {
-    const profile = Object.fromEntries(new URL(request.url).searchParams);
+    const profile=Object.fromEntries(new URL(request.url).searchParams);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment(profile);
-    try {
-      this.joinable(profile.id, profile.key);
-      this.attach(server, profile);
-    } catch (error) {
-      server.send(JSON.stringify({ type: 'error', error: error.message }));
-      server.close(1008, 'Could not join');
+    try { this.attach(server,profile); }
+    catch(error){
+      if(error instanceof SessionTermination)this.terminal(server,error.code,error.message);
+      else {console.error('World connection failed',error.message);server.close(1011,'Retry connection');}
     }
-    return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': protocol } });
+    return new Response(null,{status:101,webSocket:client,headers:{'Sec-WebSocket-Protocol':protocol}});
   }
-  attach(socket, profile) {
-    this.joinable(profile.id, profile.key);
-    const send = message => { if (socket.readyState === 1) socket.send(JSON.stringify(message)); };
-    const close = message => { send({ type: 'error', error: message }); socket.close(1000, 'Disconnected'); };
-    const member = this.simulation.connect(profile.id, profile.name, send, close);
-    this.sockets.set(socket, { member, send, window: 0, packets: 0 });
-    this.simulation.onModeration = () => this.ctx.waitUntil(this.checkpoint().catch(console.error));
-    this.emptyUntil = null;
-    if (!this.timer) {
-      this.nextTick = Date.now() + 50;
-      this.timer = setInterval(() => this.tick(), 50);
+  attach(socket,profile) {
+    const result=this.joinable(profile.id,profile.key);
+    if(result.error)throw new SessionTermination(result.code,result.error);
+    this.simulation??=new HostedSimulation(this.state);
+    const send=message=>{
+      if(socket.readyState!==1)return;
+      if((socket.bufferedAmount??0)>packetLimit) {
+        socket.close(1013,'Retry connection');
+        return;
+      }
+      const data=JSON.stringify(message);
+      this.tickStats.out+=data.length;
+      socket.send(data);
+    };
+    const close=(code,message)=>this.terminal(socket,code,message);
+    const member=this.simulation.connect(profile.id,profile.name,send,close,{rename:profile.rename==='1'});
+    socket.serializeAttachment({...profile,rename:'0'});
+    this.sockets.set(socket,{member,send,window:0,packets:0});
+    this.simulation.onModeration=()=>this.scheduleCheckpoint();
+    this.emptyUntil=null;
+    if(!this.timer){
+      this.nextTick=Date.now()+50;
+      this.timer=setInterval(()=>this.tick(),25);
     }
   }
   webSocketMessage(socket, message) {
@@ -208,6 +235,7 @@ export class HostedWorld extends DurableObject {
     const now = Date.now();
     if (now - session.window >= 1000) { session.window = now; session.packets = 0; }
     if (typeof message !== 'string' || message.length > 8192 || ++session.packets > 100) return;
+    this.tickStats.in+=message.length;
     try { this.simulation.receive(session.member, JSON.parse(message)); }
     catch (error) { console.warn('World input failed', error.message); }
   }
@@ -217,7 +245,7 @@ export class HostedWorld extends DurableObject {
     if (!session || this.ending || session.member.send !== session.send) return;
     this.simulation.disconnect(session.member);
     if (!this.simulation.players.length) this.emptyUntil = Date.now() + 30000;
-    this.ctx.waitUntil(this.checkpoint().catch(console.error));
+    this.scheduleCheckpoint();
   }
   webSocketError(socket) { this.webSocketClose(socket); }
   tick() {
@@ -226,15 +254,37 @@ export class HostedWorld extends DurableObject {
     if (this.emptyUntil && this.emptyUntil <= now) {
       clearInterval(this.timer);
       this.timer = null;
-      this.ctx.waitUntil(this.checkpoint().catch(console.error));
+      this.scheduleCheckpoint();
       return;
     }
-    for (let steps = 0; this.nextTick <= now && steps < 4; steps++, this.nextTick += 50) {
-      try { this.simulation.tick(); }
+    for (let steps = 0; this.nextTick <= now && steps < 3; steps++, this.nextTick += 50) {
+      this.tickStats.count++;
+      const lateness=now-this.nextTick;
+      this.tickStats.late+=lateness;
+      this.tickStats.worst=Math.max(this.tickStats.worst,lateness);
+      try { this.simulation.tick({publish:false}); }
       catch(error) { console.error('World tick failed',error.message); }
-      if (this.simulation.tickId % 400 === 0) this.ctx.waitUntil(this.checkpoint().catch(console.error));
+      for(const member of this.simulation.players)this.tickStats.queued=Math.max(this.tickStats.queued,member.queue.length);
+      if(this.simulation.tickId % 400===0){
+        const {count,late,worst,queued,out,in:incoming}=this.tickStats;
+        console.log('Hosted simulation cadence',{ticks:count,averageLateMs:late/count,peakLateMs:worst,maxInputQueue:queued,
+          bytesOut:out,bytesIn:incoming,players:this.simulation.players.length});
+        this.tickStats={count:0,late:0,worst:0,queued:0,out:0,in:0};
+        this.scheduleCheckpoint();
+      }
     }
+    try {this.simulation.flushSnapshots();}
+    catch(error) {console.error('World replication failed',error.message);}
     if (this.nextTick < now - 200) this.nextTick = now + 50;
+  }
+  scheduleCheckpoint() {
+    if(this.checkpointScheduled)return;
+    this.checkpointScheduled=true;
+    const write=(async()=>{
+      await scheduler.wait(0);
+      if(!this.ending&&this.simulation)await this.checkpoint();
+    })().catch(console.error).finally(()=>{this.checkpointScheduled=false;});
+    this.ctx.waitUntil(write);
   }
   checkpoint({ active = true } = {}) {
     const snapshot = this.simulation.checkpoint();
@@ -255,11 +305,11 @@ export class HostedWorld extends DurableObject {
       const ended = await this.checkpoint({ active: false });
       this.state = ended;
       for (const socket of this.sockets.keys()) {
-        try { socket.send(JSON.stringify({ type: 'ended' })); socket.close(1000, 'World saved'); } catch { /* Already disconnected. */ }
+        try { this.terminal(socket,'ended','The owner saved and ended this session.'); } catch { /* Already disconnected. */ }
       }
       this.sockets.clear();
       clearInterval(this.timer); this.timer = null; this.simulation = null;
-      this.ctx.waitUntil(directory(this.env, 'keys-' + key.slice(0, 2)).release(key).catch(console.error));
+      this.ctx.waitUntil(directory(this.env, 'keys-' + key.slice(0, 2)).end(key).catch(console.error));
       return { snapshot: ended.snapshot, revision: ended.revision };
     } finally { this.ending = false; }
   }

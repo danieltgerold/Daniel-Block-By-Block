@@ -10,6 +10,17 @@ const STEP_HEIGHT = .6;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 function walkEdge(world, at, dx, dz, half, height, { escape = false, water = false } = {}) {
+  if(at.grounded && !escape) {
+    const to={...at,x:at.x+dx,z:at.z+dz,grounded:true,risk:0};
+    const {min,max}=playerBounds(at,half,height);
+    min.x+=Math.min(0,dx);min.z+=Math.min(0,dz);
+    max.x+=Math.max(0,dx);max.z+=Math.max(0,dz);
+    // A supported, unobstructed level edge can use one sweep instead of
+    // checking the same dry floor and clearance four times.
+    if(!world.hasSolidInBox(min,max) && !world.fluids.intersects(min,max)
+      && hazardCost(world,at,to,half,height,{danger:true})===0
+      && world.supportedPath(at,dx,dz,.015,half))return to;
+  }
   let risk = 0;
   // Sample a grid edge in short sweeps so stairs can step more than once and
   // the search cannot skip a gap, water, or a narrow collision shape.
@@ -56,7 +67,10 @@ export function planPath(mob, world, goal) {
   const queue = [{ x:0, z:0, at:origin, parent:null, distance:0, risk:0, key:start }];
   const visited = new Map([[start, 0]]);
   let best = null, bestScore = goal.score(origin);
-  for (let i = 0; queue.length && i < 64; i++) {
+  // Hosted worlds can be servicing several regions. Follow the best safe
+  // partial route when a search reaches the smaller online planning budget.
+  const visits=world.onlineSimulation?24:64;
+  for (let i = 0; queue.length && i < visits; i++) {
     // Weighted local Dijkstra search, limited by the existing path budget.
     let nearest = 0;
     for (let k=1;k<queue.length;k++) if (queue[k].distance + queue[k].risk < queue[nearest].distance + queue[nearest].risk) nearest = k;

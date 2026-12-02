@@ -345,12 +345,12 @@ export class BoatSystem {
       ({id,wood,x,y,z,yaw,vx,vy,vz,damage,turnRate,submergedTicks}));
   }
 
-  networkSnapshot(saved) {
+  networkSnapshot(saved,prior=saved) {
+    const baseline=new Map(prior.map(state=>[state.id,state]));
     const existing=new Map([...this.entities].map(boat=>[boat.id,boat]));
     this.entities=new Set(saved.map(state=>{
       const boat=existing.get(state.id)??createBoat(state.id,state.wood,state,state.yaw);
-      const previous={...boat.previous,x:boat.x,y:boat.y,z:boat.z,yaw:boat.yaw,leftPhase:boat.leftPhase,rightPhase:boat.rightPhase};
-      Object.assign(boat,state,{previous});
+      Object.assign(boat,state,{previous:baseline.get(state.id)??state});
       return boat;
     }));
   }
@@ -368,58 +368,73 @@ export class BoatSystem {
     }
   }
 
-  tick() {
-    const { world } = this;
-    for (const boat of this.entities) {
-      boat.previous = boatSnapshot(boat);
-      boat.damage = Math.max(0, boat.damage - 1);
-      boat.hurtTicks = Math.max(0, boat.hurtTicks - 1);
-      const medium = boatEnvironment(world, boat);
-      const submerged = medium.state === 'source' || medium.state === 'flowing';
-      boat.submergedTicks = submerged && fullySubmerged(world, boat) ? boat.submergedTicks + 1 : 0;
-      if (boat.submergedTicks >= 60) for (const rider of [...boat.riders]) this.dismount(rider, { forced:true });
-      const { forward: thrust = 0, right: turn = 0, forwardHeld = thrust > 0, backHeld = thrust < 0 } = boat.riders[0]?.boatControls ?? {};
-      if (forwardHeld) {
-        boat.leftPhase = boat.rightPhase = advancePaddle(boat.leftPhase || boat.rightPhase, true);
-      } else {
-        boat.leftPhase = advancePaddle(boat.leftPhase, turn > 0);
-        boat.rightPhase = advancePaddle(boat.rightPhase, turn < 0);
-      }
-      const stroke = (before, after) => after > before && Math.floor((before + Math.PI/2) / (2*Math.PI)) !== Math.floor((after + Math.PI/2) / (2*Math.PI));
-      if (medium.state !== 'air' && (stroke(boat.previous.leftPhase,boat.leftPhase) || stroke(boat.previous.rightPhase,boat.rightPhase))) {
-        world.onSound?.(medium.state === 'land' ? 'boat.land' : 'boat.row',boat);
-      }
-      boat.turnRate = boat.turnRate * medium.retention + turn * TURN;
-      boat.yaw = wrapAngle(boat.yaw - boat.turnRate);
-      const f = forward(boat.yaw);
-      const acceleration = (forwardHeld ? .04 : 0) - (backHeld ? .005 : 0) + (!forwardHeld && !backHeld && turn ? .005 : 0);
-      boat.vx = boat.vx * medium.retention + f.x * acceleration;
-      boat.vz = boat.vz * medium.retention + f.z * acceleration;
-      boat.vy -= medium.state === 'flowing' ? .0007 : .04;
-      const depth = medium.state === 'source' ? .01 : medium.state === 'floating' ? (medium.surface - boat.y) / BOAT_HEIGHT : 0;
-      if (depth > 0) boat.vy = (boat.vy + depth * .06153846) * .75;
-      const obstacles = [...this.entities].filter(other => other !== boat).map(other => other.bounds);
-      const velocity = { x:boat.vx, y:boat.vy, z:boat.vz };
-      const limit = medium.state === 'floating'
-        ? (at, axis, motion) => limitToWater(world, at, axis, motion, Math.min(boat.y, at.y)) : null;
-      const moved = world.moveRaw(boat, velocity, BOAT_HALF_WIDTH, BOAT_HEIGHT, obstacles, limit);
-      let y = moved.y, enteredWater = false;
-      if (medium.state === 'air' && y < boat.y) {
-        const bounds = boatBounds(moved);
-        const surface = highestWater(world, bounds, Math.floor(y), Math.floor(boat.y));
-        if (surface >= y && surface <= boat.y && surface > y + EPSILON) {
-          const settle = world.moveRaw(moved, { x:0,y:surface-y,z:0 }, BOAT_HALF_WIDTH, BOAT_HEIGHT, obstacles);
-          if (!settle.blocked.y) { y = settle.y; enteredWater = true; }
-        }
-      }
-      Object.assign(boat, { x:moved.x, y, z:moved.z,
-        vx:moved.blocked.x ? 0 : boat.vx, vz:moved.blocked.z ? 0 : boat.vz,
-        vy:moved.blocked.y || enteredWater ? 0 : boat.vy });
-      if (enteredWater) world.onSound?.('boat.splash',boat);
-      this.boardAnimals(boat);
-      this.syncRiders(boat);
-    }
+  predictionState(boat,rider) {
+    if(!boat)return undefined;
+    const {id,wood,x,y,z,yaw,vx,vy,vz,turnRate,leftPhase,rightPhase,submergedTicks,damage,hurtTicks,hurtSign}=boat;
+    return {id,wood,x,y,z,yaw,vx,vy,vz,turnRate,leftPhase,rightPhase,submergedTicks,damage,hurtTicks,hurtSign,
+      seat:boat.riders.indexOf(rider),occupied:boat.riders.length};
   }
+  predictedBoat({seat,occupied,...state},rider) {
+    const current=rider.player.riding;
+    const boat=current?.id===state.id?current:createBoat(state.id,state.wood,state,state.yaw);
+    Object.assign(boat,state);
+    boat.previous=boatSnapshot(boat);
+    boat.riders=Array(occupied);
+    boat.riders[seat]=rider;
+    return boat;
+  }
+  stepBoat(boat,{prediction=false}={}) {
+    const {world}=this;
+    boat.previous = boatSnapshot(boat);
+    boat.damage = Math.max(0, boat.damage - 1);
+    boat.hurtTicks = Math.max(0, boat.hurtTicks - 1);
+    const medium = boatEnvironment(world, boat);
+    const submerged = medium.state === 'source' || medium.state === 'flowing';
+    boat.submergedTicks = submerged && fullySubmerged(world, boat) ? boat.submergedTicks + 1 : 0;
+    if (!prediction && boat.submergedTicks >= 60) for (const rider of [...boat.riders]) this.dismount(rider, { forced:true });
+    const { forward: thrust = 0, right: turn = 0, forwardHeld = thrust > 0, backHeld = thrust < 0 } = boat.riders[0]?.boatControls ?? {};
+    if (forwardHeld) {
+      boat.leftPhase = boat.rightPhase = advancePaddle(boat.leftPhase || boat.rightPhase, true);
+    } else {
+      boat.leftPhase = advancePaddle(boat.leftPhase, turn > 0);
+      boat.rightPhase = advancePaddle(boat.rightPhase, turn < 0);
+    }
+    const stroke = (before, after) => after > before && Math.floor((before + Math.PI/2) / (2*Math.PI)) !== Math.floor((after + Math.PI/2) / (2*Math.PI));
+    if (!prediction && medium.state !== 'air' && (stroke(boat.previous.leftPhase,boat.leftPhase) || stroke(boat.previous.rightPhase,boat.rightPhase))) {
+      world.onSound?.(medium.state === 'land' ? 'boat.land' : 'boat.row',boat);
+    }
+    boat.turnRate = boat.turnRate * medium.retention + turn * TURN;
+    boat.yaw = wrapAngle(boat.yaw - boat.turnRate);
+    const f = forward(boat.yaw);
+    const acceleration = (forwardHeld ? .04 : 0) - (backHeld ? .005 : 0) + (!forwardHeld && !backHeld && turn ? .005 : 0);
+    boat.vx = boat.vx * medium.retention + f.x * acceleration;
+    boat.vz = boat.vz * medium.retention + f.z * acceleration;
+    boat.vy -= medium.state === 'flowing' ? .0007 : .04;
+    const depth = medium.state === 'source' ? .01 : medium.state === 'floating' ? (medium.surface - boat.y) / BOAT_HEIGHT : 0;
+    if (depth > 0) boat.vy = (boat.vy + depth * .06153846) * .75;
+    const obstacles = [...this.entities].filter(other => other.id !== boat.id).map(other => other.bounds);
+    const velocity = { x:boat.vx, y:boat.vy, z:boat.vz };
+    const limit = medium.state === 'floating'
+      ? (at, axis, motion) => limitToWater(world, at, axis, motion, Math.min(boat.y, at.y)) : null;
+    const moved = world.moveRaw(boat, velocity, BOAT_HALF_WIDTH, BOAT_HEIGHT, obstacles, limit);
+    let y = moved.y, enteredWater = false;
+    if (medium.state === 'air' && y < boat.y) {
+      const bounds = boatBounds(moved);
+      const surface = highestWater(world, bounds, Math.floor(y), Math.floor(boat.y));
+      if (surface >= y && surface <= boat.y && surface > y + EPSILON) {
+        const settle = world.moveRaw(moved, { x:0,y:surface-y,z:0 }, BOAT_HALF_WIDTH, BOAT_HEIGHT, obstacles);
+        if (!settle.blocked.y) { y = settle.y; enteredWater = true; }
+      }
+    }
+    Object.assign(boat, { x:moved.x, y, z:moved.z,
+      vx:moved.blocked.x ? 0 : boat.vx, vz:moved.blocked.z ? 0 : boat.vz,
+      vy:moved.blocked.y || enteredWater ? 0 : boat.vy });
+    if (!prediction && enteredWater) world.onSound?.('boat.splash',boat);
+    if (!prediction) this.boardAnimals(boat);
+    this.syncRiders(boat);
+  }
+
+  tick() { for(const boat of this.entities)this.stepBoat(boat); }
 }
 
 function advancePaddle(phase, active) {

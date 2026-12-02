@@ -74,9 +74,10 @@ export class BoatRenderer {
     this.entries = new Map();
     this.visibility = new EntityVisibility();
   }
-  update(system, alpha, camera, animationStep = 4) {
+  update(system, entityAlpha, camera, animationStep = 4) {
     this.visibility.beginFrame(camera);
     for (const boat of system.entities) {
+      const alpha=boat===system.localBoat?system.localAlpha:entityAlpha;
       let entry = this.entries.get(boat);
       if (!entry) { entry = {}; this.entries.set(boat, entry); }
       const pose = Object.fromEntries(['x','y','z'].map(axis => [axis, blend(boat.previous[axis], boat[axis], alpha)]));

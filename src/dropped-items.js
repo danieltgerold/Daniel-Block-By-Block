@@ -170,6 +170,16 @@ export class DroppedItems {
   save() {
     return {time:this.time,serial:this.serial,piles:this.piles.map(p=>({...p,stackData:{...p.stackData},previous:{...p.previous},count:String(p.count),lots:p.lots.map(l=>({...l,count:String(l.count)}))}))};
   }
+  networkSnapshot(data,prior,time) {
+    const before=new Map(prior.map(p=>[p.id,p]));
+    const current=new Map(this.piles.map(p=>[p.id,p]));
+    this.time=time;
+    this.piles=data.map(({count,...state})=>{
+      const pile=current.get(state.id)??{};
+      if(pile.netCount!==count){pile.count=BigInt(count);pile.netCount=count;}
+      return Object.assign(pile,state,{previous:before.get(state.id)??state});
+    });
+  }
   load(data) {
     this.time=data.time??0;this.serial=data.serial??0;this.transitions=[];
     this.piles = (data.piles ?? []).filter(p => ITEMS.has(p.item)).map(p => ({

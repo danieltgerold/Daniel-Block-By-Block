@@ -174,6 +174,15 @@ export class VoxelWorld {
     try { return apply(); }
     finally { if (!--this.light.batchDepth) this.light.flushColumns(); }
   }
+  batchNetworkEdits(apply,coarse=false) {
+    if(!coarse)return this.batchEdits(apply);
+    const regions=this.networkDirty=new Map();
+    try {return this.batchEdits(apply);}
+    finally {
+      this.networkDirty=null;
+      if(regions.size)for(const listener of this.listeners)listener({regions});
+    }
+  }
   setBlock(x, y, z, value, properties = {}) {
     if (![x, y, z].every(Number.isSafeInteger)) return false;
     const baseId = this.baseIdAt(y,x,z);
@@ -181,13 +190,14 @@ export class VoxelWorld {
     const definition = BLOCK_TYPES.get(id);
     if (id !== null && !definition) return false;
     const previousId = this.blockIdAt(x, y, z), previousState = this.blockStateAt(x, y, z);
-    const before = this.blockAt(x, y, z);
     const state = Object.freeze(id === null ? {} : { ...definition.defaultState, ...properties });
-    if (previousId === id && sameState(this.blockStateAt(x, y, z), state)) return false;
+    if (previousId === id && sameState(previousState,state)) return false;
+    const levelOnly=id===previousId&&(id==='water'||id==='lava');
+    const before=this.blockAt(x,y,z);
     this.cactusCount += Number(id === 'cactus') - Number(previousId === 'cactus');
     const solid = Boolean(definition?.solid);
     const previous = BLOCK_TYPES.get(previousId);
-    const previousFull = fullCube({ definition: previous ?? {}, state: this.blockStateAt(x, y, z) });
+    const previousFull = fullCube({ definition: previous ?? {}, state: previousState });
     const nextFull = fullCube({ definition: definition ?? {}, state });
     const key = chunkKey(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE));
     let edits = this.chunkEdits.get(key);
@@ -195,7 +205,7 @@ export class VoxelWorld {
     if (isDefault) this.removedCount += Number(previousFull) - Number(nextFull);
     const coordinateKey = blockKey(x, y, z);
     const previousEdit = edits?.get(coordinateKey);
-    const waterLevelOnly = id === 'water' && previousId === 'water';
+    const waterLevelOnly = id==='water'&&levelOnly;
     if (previousId === 'furnace' && id !== 'furnace') {
       const entity = this.furnaces.get(coordinateKey); this.furnaces.delete(coordinateKey);
       if (entity) {
@@ -217,10 +227,10 @@ export class VoxelWorld {
     const edit = edits?.get(coordinateKey);
     this.indexEdit(this.solidChunks, key, coordinateKey, solid ? edit : null);
     this.indexEdit(this.selectableChunks, key, coordinateKey, definition?.selectable ? edit : null);
-    this.randomTicks.replace(previousEdit, edit);
+    if(!this.networkReplica&&(!levelOnly||Boolean(previousEdit)!==Boolean(edit)))this.randomTicks.replace(previousEdit,edit);
     const after = this.blockAt(x, y, z);
-    this.light.changed(x, y, z, before, after);
-    this.leafSupport.changed(x, y, z, before, after);
+    if(!levelOnly||before?.generatedFluid!==after?.generatedFluid)this.light.changed(x,y,z,before,after);
+    if(!this.networkReplica&&!levelOnly)this.leafSupport.changed(x,y,z,before,after);
     this.indexEdit(this.removedChunks, key, coordinateKey, isDefault && !nextFull ? edit : null);
     this.indexEdit(this.sourceChunks, key, coordinateKey, ['water', 'lava'].includes(id) && !state.falling && state.level === 0 ? edit : null);
     const cachedBounds = this.boundsCache.get(key);
@@ -230,9 +240,24 @@ export class VoxelWorld {
     }
     this.fluids.invalidate(x, y, z);
     this.lava.invalidate(x, y, z);
+    if(this.networkReplica){
+      if(id==='water'||previousId==='water')this.fluids.changed(x,y,z,{schedule:false});
+      if(id==='lava'||previousId==='lava')this.lava.changed(x,y,z,{schedule:false});
+    }
     this.behaviorBlocks.delete(coordinateKey);
     if (definition?.behavior) this.behaviorBlocks.set(coordinateKey, { x, y, z });
-    for (const listener of this.listeners) listener({ x, y, z, id, previousId, state, previousState });
+    if (previous?.interaction==='sign' || definition?.interaction==='sign') {
+      const sign=this.blockAt(x,y,z);
+      if (sign?.definition.interaction==='sign') this.signs.set(coordinateKey,sign);
+      else this.signs.delete(coordinateKey);
+    }
+    if(this.networkDirty){
+      let area=this.networkDirty.get(key);
+      if(!area){area={minY:y,maxY:y,terrain:false};this.networkDirty.set(key,area);}
+      else {area.minY=Math.min(area.minY,y);area.maxY=Math.max(area.maxY,y);}
+      const terrain=block=>Boolean(block&&block.collisionShape!=='fluid'&&(block.solid||block.selectable));
+      area.terrain||=terrain(definition)||terrain(previous);
+    } else for(const listener of this.listeners)listener({x,y,z,id,previousId,state,previousState});
     if (this.networkReplica) return true;
     if (id === 'water' || previousId === 'water') for (const [dx,,dz] of Object.values(DIRECTIONS)) {
       const cane = this.blockAt(x+dx,y+1,z+dz);
@@ -253,12 +278,7 @@ export class VoxelWorld {
     if ((id === 'lava' || previousId === 'lava') && this.fluids.affected(x, y, z)) this.fluids.changed(x, y, z);
     if (id === 'fire' || previousId === 'fire') this.fire.changed(x, y, z, id);
     if (!this.loading && (id === 'water' || id === 'lava')) this.checkLiquidContact(x, y, z, id);
-    this.falling.changed(x,y,z);
-    if (previous?.interaction==='sign' || definition?.interaction==='sign') {
-      const sign=this.blockAt(x,y,z);
-      if (sign?.definition.interaction==='sign') this.signs.set(coordinateKey,sign);
-      else this.signs.delete(coordinateKey);
-    }
+    if(!levelOnly)this.falling.changed(x,y,z);
     if (!this.solidChunks.has(key) && !this.selectableChunks.has(key) && !this.fluids.chunks.has(key) && !this.lava.chunks.has(key)) this.boundsCache.delete(key);
     return true;
   }
@@ -446,10 +466,14 @@ export class VoxelWorld {
       this.tickRemainder -= 1;
       const primed = [...this.explosions.primed];
       if (this.doDaylightCycle) this.clock.tick();
-      this.fluids.tick();
-      this.lava.tick();
-      this.fire.tick();
-      this.light.tick();
+      this.batchEdits(()=>{
+        // Large edits can activate thousands of fluid cells. Keep their order
+        // across subsequent online ticks instead of processing one huge batch.
+        this.fluids.tick(this.onlineSimulation?256:Infinity);
+        this.lava.tick(this.onlineSimulation?128:Infinity);
+        this.fire.tick();
+      });
+      this.light.tick(this.onlineSimulation?1000:2500);
       this.leafSupport.tick();
       this.randomTicks.tick();
       this.falling.tick();

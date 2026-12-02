@@ -1,215 +1,397 @@
-import { MULTIPLAYER_PROTOCOL, normalizeWorldKey, multiplayerCompletions, isOperator } from './multiplayer-commands.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_SOCKET_PROTOCOL, normalizeWorldKey, multiplayerCompletions, isOperator } from './multiplayer-commands.js';
 import { VoxelWorld } from './voxel-world.js';
 import { MovementController } from './movement.js';
+import { MovementPrediction } from './multiplayer-movement.js';
+import { SnapshotTimeline } from './snapshot-timeline.js';
 import { animatePlayerModel, createPlayerModel, syncEquipment } from './player-visuals.js';
 import { interpolatePlayerAnimation } from './player-animation.js';
 import { shadeEntity } from './daylight-material.js';
 import { SERVER_ID } from './chat.js';
 import { createNameTag } from './entity-name-tag.js';
+import { BoatSystem } from './boats.js';
 
 const credentialKey = 'templecraft.online-profile.v1';
-const movementKeys = new Set(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','KeyR']);
+const maxBacklog = 12;
+const terminalCodes = new Map([[4403,'You are banned from this world.'],[4404,'You were kicked from this world.'],
+  [4406,'Refresh Templecraft to use the latest multiplayer version.'],[4409,'This profile connected from another tab.'],
+  [4410,'The owner saved and ended this session.'],[4429,'This world is full.'],[4400,'This connection was closed by the server.']]);
 const mouseActions = new Set(['attack','use','pick']);
-const mix = (a,b,t) => a + (b - a) * t;
+const mix = (a,b,t) => a + (b-a)*t;
+const cell = ([x,y,z]) => x+','+y+','+z;
+function applyEdit(world,[x,y,z,id,state]) {
+  if(typeof id==='number')world.setBlock(x,y,z,id===0?'water':'lava',{level:state&7,falling:Boolean(state&8)});
+  else world.setBlock(x,y,z,id,state);
+}
+
+function applyTerrain(world, batches) {
+  const count=batches.reduce((n,p)=>n+(p.edits?.length??0)+(p.regions?.reduce((sum,[,edits])=>sum+edits.length,0)??0),0);
+  if(!count&&!batches.some(p=>p.regions?.length))return;
+  world.batchNetworkEdits(()=>{
+    for(const packet of batches) {
+      for(const [key,edits] of packet.regions??[]){
+        const [cx,cz]=key.split(',').map(Number);
+        const incoming=new Set(edits.map(cell));
+        for(const {x,y,z} of [...world.editsInChunk(cx,cz)])if(!incoming.has(cell([x,y,z])))
+          world.setBlock(x,y,z,world.baseIdAt(y,x,z),world.generator?.decoration(x,y,z)?.state);
+        for(const edit of edits)applyEdit(world,edit);
+      }
+      for(const edit of packet.edits??[])applyEdit(world,edit);
+    }
+  },count>12);
+}
 
 export class MultiplayerService {
-  constructor(storage) { this.storage=storage; }
+  constructor(storage) {this.storage=storage;}
   async profile() {
-    if (!this.credential) {
-      try { this.credential=this.storage?.getItem(credentialKey); } catch { /* Private storage is optional. */ }
+    if(!this.credential) {
+      try {this.credential=this.storage?.getItem(credentialKey);} catch {}
     }
-    if (this.credential) return this.credential;
-    this.registration ??= this.request('profile',{},null).then(({token}) => {
+    if(this.credential)return this.credential;
+    this.registration??=this.request('profile',{},null).then(({token})=>{
       this.credential=token;
-      try { this.storage?.setItem(credentialKey,token); } catch { /* Available until the page closes. */ }
+      try {this.storage?.setItem(credentialKey,token);} catch {}
       return token;
     }).finally(()=>{this.registration=null;});
     return this.registration;
   }
-  async request(path, body, token = undefined) {
-    const credential = token === undefined ? await this.profile() : token;
+  async request(path,body,token=undefined) {
+    const credential=token===undefined?await this.profile():token;
     const response=await fetch('/api/multiplayer/'+path,{method:'POST',
       headers:{'Content-Type':'application/json',...(credential&&{Authorization:'Bearer '+credential})},
-      body:JSON.stringify(body)});
+      body:JSON.stringify(body),signal:AbortSignal.timeout(18000)});
     let data;
-    try { data=await response.json(); }
-    catch { throw new Error('This server does not have the Templecraft multiplayer service.'); }
-    if(!response.ok) throw new Error(data.error||'The multiplayer service is unavailable.');
+    try {data=await response.json();}
+    catch {throw new Error('The Templecraft multiplayer service did not respond.');}
+    if(!response.ok)throw Object.assign(new Error(data.error||'The multiplayer service is unavailable.'),{code:data.code});
     return data;
   }
-  async connect(rawKey,name) {
-    const key = normalizeWorldKey(rawKey);
-    if (!key) throw new Error('Enter the eight-character world key.');
+  async connect(rawKey,name,{rename=false}={}) {
+    const key=normalizeWorldKey(rawKey);
+    if(!key)throw new Error('Enter the eight-character world key.');
     await this.request('join',{key,name,version:MULTIPLAYER_PROTOCOL});
-    const url=new URL('/api/multiplayer/socket', location.href);
-    url.protocol=url.protocol==='https:'?'wss:':'ws:';
-    url.search=new URLSearchParams({key,name});
-    const socket=new WebSocket(url,['templecraft-v1',this.credential]);
-    const channel=new MultiplayerChannel(socket);
-    return await new Promise((resolve,reject)=>{
-      const rejectJoin=message=>{clearTimeout(timeout);channel.close();reject(new Error(message));};
-      const timeout=setTimeout(()=>rejectJoin('The world took too long to respond.'),20000);
-      channel.onDisconnect=rejectJoin;
-      channel.onWelcome=packet=>{
-        clearTimeout(timeout);
-        try {
-          const world=new VoxelWorld();world.load(packet.world);world.networkReplica=true;
-          const controller=new MovementController(world);
-          controller.loadPlayer(packet.player);
-          controller.sharedSimulation=true;controller.predictOnly=true;
-          channel.onDisconnect=null;
-          resolve({name:packet.title,world,controller,view:packet.view,channel});
-        } catch(error) { rejectJoin(error.message); }
-      };
-    });
+    const channel=new MultiplayerChannel(this,key,name);
+    const packet=await channel.open(rename);
+    const world=new VoxelWorld();
+    world.networkReplica=true;
+    world.load({...packet.world,edits:[]});
+    applyTerrain(world,[packet]);
+    const controller=new MovementController(world);
+    controller.loadPlayer(packet.player);
+    controller.sharedSimulation=true;
+    return {name:packet.title,world,controller,view:packet.view,channel,initial:packet};
   }
 }
 
 class MultiplayerChannel {
-  constructor(socket) {
-    Object.assign(this,{socket,sequence:0,lastAim:0,players:[],bans:[],role:'guest',closed:false});
-    this.queued=[];
-    socket.addEventListener('message',event=>{
-      const packet=JSON.parse(event.data);
-      if(packet.type==='welcome'){
-        Object.assign(this,{id:packet.id,role:packet.role,name:packet.name,key:packet.key,tick:packet.tick});
-        this.onWelcome?.(packet);return;
-      }
-      if(packet.type==='error') {this.reason=packet.error;return;}
-      if(packet.type==='ended') {this.reason='The owner saved and ended this session.';return;}
-      if(packet.type==='roster') Object.assign(this,{players:packet.players,bans:packet.bans,role:packet.role});
-      if(this.onPacket)this.onPacket(packet);
-      else if(packet.type==='tick') {
-        // Keep every ordered block edit, and coalesce repeated entity states while on the ready screen.
-        const previous=this.queued.at(-1);
-        if(previous?.type==='tick'){
-          packet.edits=[...previous.edits,...packet.edits];
-          packet.inventory??=previous.inventory;
-          this.queued.pop();
+  constructor(service,key,profileName) {
+    Object.assign(this,{service,key,profileName,players:[],bans:[],role:'guest',closed:false,hidden:document.hidden});
+    this.changes=[];this.messages=[];this.timeline=new SnapshotTimeline();
+    this.equipment=new Map();
+    this.profiled=new URLSearchParams(location.search).has('profile');
+  }
+  open(rename=false) {
+    const url=new URL('/api/multiplayer/socket',location.href);
+    url.protocol=url.protocol==='https:'?'wss:':'ws:';
+    url.search=new URLSearchParams({key:this.key,name:this.profileName,rename:rename?'1':'0'});
+    const socket=this.socket=new WebSocket(url,[MULTIPLAYER_SOCKET_PROTOCOL,this.service.credential]);
+    this.lastMessage=performance.now();
+    return new Promise((resolve,reject)=>{
+      let ready=false;
+      const timer=setTimeout(()=>{if(!ready)socket.close();},15000);
+      socket.addEventListener('message',event=>{
+        if(this.socket!==socket||this.closed)return;
+        this.lastMessage=performance.now();
+        const packet=JSON.parse(event.data);
+        if(packet.type==='terminal'){
+          clearTimeout(timer);
+          if(!ready){this.close();reject(Object.assign(new Error(packet.error),{terminal:true}));}
+          else this.terminate(packet.error);
+          return;
         }
-        this.queued.push(packet);
-      } else this.queued.push(packet);
+        this.receive(packet);
+        if(packet.type==='welcome'&&!ready){
+          ready=true;clearTimeout(timer);resolve(packet);
+        }
+      });
+      socket.addEventListener('close',event=>{
+        clearTimeout(timer);
+        const reason=terminalCodes.get(event.code);
+        if(!ready)reject(Object.assign(new Error(reason||'Could not connect to the hosted world.'),{terminal:Boolean(reason)}));
+        if(this.socket!==socket||this.closed||!ready)return;
+        if(reason)this.terminate(reason);
+        else if(this.live)this.scheduleReconnect();
+        else this.onDisconnect?.('Lost connection to the hosted world.');
+      });
     });
-    socket.addEventListener('close',()=>{
-      if(!this.closed){this.closed=true;this.onDisconnect?.(this.reason||'Lost connection to the hosted world.');}
-    });
-    socket.addEventListener('error',()=>{this.reason??='Could not connect to the hosted world.';});
   }
-  send(packet) {
-    if(!this.closed && this.socket.readyState===WebSocket.OPEN) this.socket.send(JSON.stringify(packet));
+  receive(packet) {
+    switch(packet.type){
+      case 'welcome':
+        this.latestWelcome=packet;
+        this.prediction?.reset();
+        this.changes.length=0;this.timeline.clear();this.equipment.clear();this.newest=null;
+        this.rev=0;this.lastTick=packet.tick;
+        Object.assign(this,{id:packet.id,role:packet.role,name:packet.name,key:packet.key});
+        this.attempt=0;
+        if(this.hidden)this.mode('background');
+        break;
+      case 'roster':
+        Object.assign(this,{players:packet.players,bans:packet.bans,role:packet.role});
+        this.rosterChanged=true;
+        break;
+      case 'changes':
+        if(this.changes.length<maxBacklog)this.changes.push(packet);
+        else this.needsSync=true;
+        break;
+      case 'snapshot':
+        if(!this.hidden){
+          this.newest=packet;
+          this.timeline.add(packet,performance.now());
+        }
+        break;
+      default:
+        if(this.messages.length<32)this.messages.push(packet);
+    }
   }
-  close() { this.closed=true;this.socket.close(); }
-  get canEditWorld() { return isOperator(this.role); }
+  send(packet,{movement=false}={}) {
+    if(this.closed||this.socket?.readyState!==WebSocket.OPEN)return false;
+    if(this.socket.bufferedAmount>64*1024){
+      if(!movement)this.socket.close(4001,'Synchronize connection');
+      return false;
+    }
+    this.socket.send(JSON.stringify(packet));
+    return true;
+  }
+  close() {
+    this.closed=true;
+    clearTimeout(this.reconnectTimer);this.reconnectTimer=null;
+    this.socket?.close();
+  }
+  terminate(message) {this.close();this.onDisconnect?.(message);}
+  scheduleReconnect(immediate=false) {
+    if(this.closed)return;
+    if(!this.reconnecting){
+      this.reconnecting=true;this.prediction?.reset();
+      this.onReconnect?.();
+    }
+    if(this.reconnectTimer||this.dialing||this.hidden)return;
+    const delay=immediate?0:Math.min(12000,500*2**Math.min(5,this.attempt??0));
+    this.reconnectTimer=setTimeout(async()=>{
+      this.reconnectTimer=null;
+      this.dialing=true;
+      try {
+        // An HTTP check exposes terminal bans and ended keys that a failed upgrade cannot.
+        await this.service.request('join',{key:this.key,name:this.profileName,version:MULTIPLAYER_PROTOCOL});
+        if(!this.closed)await this.open();
+      } catch(error) {
+        if(error.terminal||error.code)this.terminate(error.message);
+        else this.attempt=(this.attempt??0)+1;
+      } finally {
+        this.dialing=false;
+        if(!this.closed&&this.socket?.readyState!==WebSocket.OPEN)this.scheduleReconnect();
+      }
+    },delay);
+  }
+  suspend() {
+    this.hidden=true;
+    this.clearControls();
+    this.mode('background');
+    this.prediction?.reset();
+    this.timeline.clear();this.newest=null;
+  }
+  resume() {
+    if(!this.hidden)return;
+    this.hidden=false;
+    this.lastMessage=performance.now();
+    if(this.socket?.readyState!==WebSocket.OPEN){this.scheduleReconnect(true);return;}
+    this.clearControls();
+    this.reconnecting=true;
+    this.onReconnect?.();
+    this.mode('ready');this.send({type:'sync'});
+  }
+  get canEditWorld() {return isOperator(this.role);}
   completions(text) {return multiplayerCompletions(text,this,this.players,this.bans);}
   chat(text) {this.send({type:'chat',text});}
-  mode(mode) {this.send({type:'mode',mode});}
+  mode(mode) {
+    this.playing=mode==='playing';
+    if(mode!=='reconnecting')this.send({type:'mode',mode});
+  }
   setting(key,value) {this.send({type:'settings',key,value});}
-  aim(yaw,pitch,force=false) {
-    const now=performance.now();
-    if(!force && now-this.lastAim<50) return;
-    this.lastAim=now;
-    this.send({type:'input',sequence:++this.sequence,yaw,pitch});
+  inputKey(code,down) {this.prediction?.input.key(code,down);}
+  clearControls() {
+    this.prediction?.input.clear();
+    for(const action of ['attack','use'])this.send({type:'action',action,down:false,cancel:true});
   }
   action(action,down,yaw,pitch) {
-    if(!mouseActions.has(action))return;
-    this.aim(yaw,pitch,true);this.send({type:'action',action,down});
+    if(mouseActions.has(action)&&!this.reconnecting)this.send({type:'action',action,down,yaw,pitch});
   }
-  attach(session,{chatUI,inventoryUI,scene,onSound,onRoster,onClose,onSign,onWorld}) {
-    const {world,controller}=session;
-    const replica=new RemotePlayers(scene,world);
-    this.replica=replica;
+  attach(session,{chatUI,inventoryUI,scene,onSound,onRoster,onClose,onSign,onWorld,onReconnect,onResync,onFresh}) {
+    const {world,controller,initial}=session;
+    this.session=session;
+    this.replica=new RemotePlayers(scene,world);
+    this.renderBoats=new BoatSystem(world);
+    this.prediction=new MovementPrediction(controller);
+    this.live=true;
+    this.onDisconnect=onClose;this.onReconnect=onReconnect;
     const inventory=controller.inventory;
     const invoke=(method,...args)=>this.send({type:'inventory',method,args});
-    for(const method of ['click','drag','shift','shiftMatching','collect','swap','drop','dropCursor','takeFurnaceOutputTo']) inventory[method]=(...args)=>invoke(method,...args);
+    for(const method of ['click','drag','shift','shiftMatching','collect','swap','drop','dropCursor','takeFurnaceOutputTo'])
+      inventory[method]=(...args)=>invoke(method,...args);
     const select=inventory.select.bind(inventory);
     inventory.select=index=>{select(index);invoke('select',index);};
     inventory.fillFurnaceInput=(repeat,recipe)=>invoke('fillFurnaceInput',repeat,recipe?.input);
     inventory.crafting.fill=(...args)=>invoke('craft.fill',...args);
     inventory.crafting.take=(options={})=>invoke('craft.take',{...options,repeat:Boolean(options.repeat)});
-    for(const method of ['click','hotbar','drop','clone','fill','remove','destroy','discardCursor']) {
+    for(const method of ['click','hotbar','drop','clone','fill','remove','destroy','discardCursor'])
       inventoryUI.creative.model[method]=(...args)=>invoke('creative.'+method,...args);
-    }
-    const keyDown=controller.keyDown.bind(controller),keyUp=controller.keyUp.bind(controller);
-    controller.keyDown=(code,repeat=false)=>{
-      if(!repeat && movementKeys.has(code) && !controller.heldKeys.has(code))this.send({type:'key',code,down:true});
-      keyDown(code,repeat);
-    };
-    controller.keyUp=code=>{if(movementKeys.has(code))this.send({type:'key',code,down:false});keyUp(code);};
-    const clear=controller.clearHeldInputs.bind(controller);
-    controller.clearHeldInputs=()=>{
-      for(const code of controller.heldKeys)this.send({type:'key',code,down:false});
-      if(chatUI.mode==='playing') {
-        this.send({type:'action',action:'attack',down:false});this.send({type:'action',action:'use',down:false});
-      }
-      clear();
-    };
-    controller.respawn=()=>{this.send({type:'respawn'});};
+    controller.respawn=()=>this.send({type:'respawn'});
     controller.leaveBed=()=>this.send({type:'wake'});
-    this.onDisconnect=onClose;
 
-    this.onPacket=packet=>{
-      if(packet.type==='chat') chatUI.service.deliver({...packet,senderId:packet.senderName==='server'?SERVER_ID:packet.senderId});
-      if(packet.type==='roster'){replica.prune(this.players);onRoster(this);chatUI.refreshSuggestions();}
+    this.applyWelcome=packet=>{
+      const fresh=packet!==initial;
+      if(fresh){
+        onResync();
+        world.load({...packet.world,edits:[]});
+        applyTerrain(world,[packet]);
+        const onTeleport=controller.onTeleport;
+        controller.onTeleport=null;
+        try {controller.loadPlayer(packet.player);}
+        finally {controller.onTeleport=onTeleport;}
+        this.replica.dispose();this.renderedSnapshot=null;
+      }
+      this.prediction.reset();
+      this.prediction.reconcile(packet,performance.now());
+      this.reconnecting=false;
+      this.latestWelcome=null;
+      controller.sleeping=packet.sleeping??null;
+      if(fresh)onFresh(packet);
+      this.acknowledge(packet.tick);
+    };
+
+    this.applyEvents=packet=>{
+      if(packet.type==='chat')chatUI.service.deliver({...packet,senderId:packet.senderName==='server'?SERVER_ID:packet.senderId});
       if(packet.type==='openInventory'){
         if(packet.furnace)chatUI.openFurnace(world.furnaceAt(packet.furnace.x,packet.furnace.y,packet.furnace.z));
         else chatUI.openInventory(packet.size);
       }
-      if(packet.type==='openSign')onSign?.(packet.at);
-      if(packet.type!=='tick'||packet.tick<=this.tick)return;
-      this.tick=packet.tick;
-      if(packet.gameMode!==controller.gameMode){
-        controller.setGameMode(packet.gameMode);
-        if(inventoryUI.isOpen) { inventoryUI.close(); inventoryUI.open(); }
-      }
-      for(const [key,value] of Object.entries(packet.settings))if(controller.settings[key]!==value)controller.configure(key,value);
-      controller.vitals.restore(packet.vitals);
-      controller.vitals.eyesUnderwater=packet.eyesUnderwater;
-      if(packet.damage)controller.vitals.onDamage?.(packet.damage);
-      if(packet.sleeping && !controller.sleeping){controller.sleeping=packet.sleeping;chatUI.setSleeping(true);}
-      else if(!packet.sleeping && controller.sleeping){controller.sleeping=null;chatUI.setSleeping(false);}
-      if(controller.vitals.dead) chatUI.showDeath();
+      if(packet.type==='openSign')onSign(packet.at);
+    };
 
-      for(const {x,y,z,id,state} of packet.edits)world.setBlock(x,y,z,id,state);
-      if(controller.breaking) {
+    this.applyChanges=packet=>{
+      if(packet.settings){
+        const {gameMode,...settings}=packet.settings;
+        const reopen=controller.gameMode!==gameMode&&inventoryUI.isOpen&&inventory.crafting.size===2&&!inventory.furnace;
+        if(controller.gameMode!==gameMode)controller.setGameMode(gameMode);
+        const changed=Object.fromEntries(Object.entries(settings).filter(([key,value])=>controller.settings[key]!==value));
+        controller.configureSettings(changed,{confirmed:true});
+        if(reopen){inventoryUI.close();inventoryUI.open();}
+      }
+      if(packet.vitals){
+        controller.vitals.restore(packet.vitals);
+        controller.vitals.eyesUnderwater=packet.vitals.eyesUnderwater;
+        controller.player.burnTicks=packet.vitals.burnTicks;
+      }
+      if(packet.damage)controller.vitals.onDamage?.(packet.damage);
+      if(Object.hasOwn(packet,'sleeping')){
+        const wasSleeping=Boolean(controller.sleeping);
+        controller.sleeping=packet.sleeping;
+        if(wasSleeping!==Boolean(controller.sleeping))chatUI.setSleeping(Boolean(controller.sleeping));
+      }
+      if(controller.vitals.dead)chatUI.showDeath();
+      else if(chatUI.mode==='death')chatUI.setMode('ready');
+      if(Object.hasOwn(packet,'breaking')&&controller.breaking){
         const at=packet.breaking;
         controller.breaking.target=at?world.blockAt(at.x,at.y,at.z):null;
         controller.breaking.progress=at?.progress??0;
-      }
-      controller.reconcilePosition(packet.body);
-      controller.player.burnTicks=packet.body.burnTicks;
-      if(!controller.vitals.dead && chatUI.mode==='death')chatUI.setMode('ready');
-
-      for(const key of ['swingAge','swingHand','swingSerial','eating','eatHand','eatAge','eatRecovery','recoveryAge','drinking','bowHand','bowTicks']) {
-        controller.player.animation[key]=packet.body.animation[key];
       }
       if(packet.inventory){
         inventory.slots.splice(0,50,...packet.inventory.slots);
         inventory.cursor=packet.inventory.cursor;inventory.selected=packet.inventory.selected;
         inventory.changed();
       }
-      if(packet.furnace && inventory.furnace){Object.assign(inventory.furnace,packet.furnace);inventory.changed();}
-      const worldChanged=world.difficulty!==packet.difficulty||Object.entries(packet.rules).some(([k,v])=>world[k]!==v);
-      world.clock.dayTime=packet.daytime;world.difficulty=packet.difficulty;Object.assign(world,packet.rules);
-      if(worldChanged)onWorld?.();
-      for(const event of packet.events)onSound(event.sound,event.at,event.detail);
-      replica.updateSnapshot(packet.players);
-      world.mobs.networkSnapshot(packet.mobs);
-      world.boats.networkSnapshot(packet.boats);
-      controller.player.riding=[...world.boats.entities].find(boat=>boat.id===packet.riding)??null;
-      world.arrows.entities=packet.arrows;world.falling.entities=packet.falling;
-      world.explosions.primed=new Set(packet.primed);
-      const previous=new Map(controller.drops.piles.map(pile=>[pile.id,pile]));
-      controller.drops.load(packet.drops);
-      for(const pile of controller.drops.piles){
-        const last=previous.get(pile.id);
-        if(last)pile.previous={x:last.x,y:last.y,z:last.z};
-      }
-      this.receivedAt=performance.now();
+      if(packet.furnace&&inventory.furnace){Object.assign(inventory.furnace,packet.furnace);inventory.changed();}
+      if(packet.rules){Object.assign(world,packet.rules);onWorld();}
+      for(const {sound,at,detail} of packet.events??[])onSound(sound,at,detail);
+      for(const [id,selected,slots] of packet.equipment??[])
+        this.equipment.set(id,{selected,slots,mainHand:slots[selected],offhand:slots[40]});
     };
-    for(const packet of this.queued)this.onPacket(packet);
-    this.queued.length=0;
+    this.applyRoster=()=>{
+      this.replica.prune(this.players);
+      onRoster(this);
+      chatUI.refreshSuggestions();
+    };
+    this.applyWelcome(this.latestWelcome??initial);
   }
-  get alpha() { return this.receivedAt===undefined?0:Math.min(1,(performance.now()-this.receivedAt)/100); }
+  acknowledge(tick) {
+    this.lastTick=tick;
+    this.send({type:'received',tick,rev:this.rev});
+  }
+  frame(seconds,yaw,pitch,active,time) {
+    if(!this.reconnecting&&!this.closed&&performance.now()-this.lastMessage>3500){
+      this.socket.close(4001,'Connection timed out');
+      this.scheduleReconnect();
+    }
+    const began=this.profiled?performance.now():0;
+    const work=this.latestWelcome||this.changes.length||this.newest;
+    if(this.latestWelcome)this.applyWelcome(this.latestWelcome);
+    if(this.rosterChanged){this.rosterChanged=false;this.applyRoster();}
+    if(this.needsSync) {
+      this.needsSync=false;this.changes.length=0;
+      this.reconnecting=true;this.onReconnect?.();
+      this.send({type:'sync'});
+    }
+    if(this.changes.length){
+      const batch=this.changes.splice(0).filter(packet=>packet.rev>this.rev);
+      if(batch.length&&batch[0].rev!==this.rev+1){
+        this.reconnecting=true;this.onReconnect?.();this.send({type:'sync'});
+      } else {
+        applyTerrain(this.session.world,batch);
+        for(const packet of batch){this.applyChanges(packet);this.rev=packet.rev;}
+      }
+    }
+    for(const packet of this.messages.splice(0))this.applyEvents(packet);
+    if(this.newest&&!this.reconnecting){
+      const packet=this.newest;
+      this.newest=null;
+      if(packet.tick>this.lastTick){
+        this.session.world.boats.networkSnapshot(packet.boats);
+        const corrections=this.prediction.corrections+this.prediction.hardCorrections;
+        this.prediction.reconcile(packet,time);
+        if(this.profiled&&corrections<this.prediction.corrections+this.prediction.hardCorrections)
+          performance.mark('templecraft movement correction',{detail:this.prediction.lastCorrection});
+        this.session.world.clock.dayTime=packet.daytime;
+        this.acknowledge(packet.tick);
+      }
+    }
+    if(active&&this.playing&&!this.reconnecting&&!this.session.controller.vitals.dead)
+      this.prediction.step(seconds,yaw,pitch,(command,epoch)=>this.send({type:'move',command,epoch},{movement:true}));
+    if(this.session.controller.vitals.dead)this.session.controller.reactions.advanceDeath(seconds);
+    this.sampleEntities(time);
+    if(this.profiled&&work)performance.measure('templecraft network batch',{start:began,end:performance.now()});
+  }
+  sampleEntities(now) {
+    const pair=this.timeline.sample(now);
+    if(!pair)return;
+    const {before,after,alpha}=pair;
+    this.alpha=alpha;
+    if(this.renderedSnapshot===after&&this.renderedPrevious===before)return;
+    this.renderedSnapshot=after;this.renderedPrevious=before;
+    const {world,controller}=this.session;
+    const names=new Map(this.players.map(player=>[player.id,player.name]));
+    this.replica.updateSnapshot(after.players.filter(p=>names.has(p.id)),before.players,names,this.equipment);
+    world.mobs.networkSnapshot(after.mobs,before.mobs);
+    this.renderBoats.networkSnapshot(after.boats,before.boats);
+    world.arrows.entities=after.arrows;world.falling.entities=after.falling;
+    world.explosions.primed=new Set(after.primed);
+    controller.drops.networkSnapshot(after.drops,before.drops,after.dropTime);
+  }
+  get boatView() {
+    const boat=this.session?.controller.player.riding;
+    if(!boat||boat.riders[0]!==this.session.controller)return this.renderBoats;
+    return {world:this.session.world,localBoat:boat,localAlpha:this.session.controller.accumulator/.05,
+      entities:new Set([...this.renderBoats.entities].filter(other=>other.id!==boat.id).concat(boat))};
+  }
+  visualOffset(now) {return this.prediction.visualOffset(now);}
 }
 
 class RemotePlayers {
@@ -226,27 +408,37 @@ class RemotePlayers {
     const wanted=new Set(players.map(player=>player.id));
     for(const id of this.entries.keys())if(!wanted.has(id))this.remove(id);
   }
-  updateSnapshot(players) {
+  updateSnapshot(players,prior,names,equipment) {
+    const before=new Map(prior.map(player=>[player.id,player]));
     this.prune(players);
     for(const player of players){
+      const name=names.get(player.id);
       let entry=this.entries.get(player.id);
       if(!entry){
-        const model=createPlayerModel(),tag=createNameTag(player.name,1.875,document);
+        const model=createPlayerModel(),tag=createNameTag(name,1.875,document);
         this.scene.add(model);model.add(tag);
-        this.entries.set(player.id,entry={model,tag,next:player});
+        this.entries.set(player.id,entry={model,tag,name,next:player});
       }
-      entry.previous=entry.next;entry.next=player;
+      if(entry.name!==name){
+        entry.tag.removeFromParent();
+        entry.tag.material.map.dispose();entry.tag.material.dispose();
+        entry.tag=createNameTag(name,1.875,document);
+        entry.model.add(entry.tag);entry.name=name;
+      }
+      entry.equipment=equipment.get(player.id);
+      entry.previous=before.get(player.id)??player;entry.next=player;
     }
   }
   render(alpha) {
-    for(const {model,tag,previous,next} of this.entries.values()){
+    for(const {model,tag,previous,next,equipment} of this.entries.values()){
       const position={...next,x:mix(previous.x,next.x,alpha),y:mix(previous.y,next.y,alpha),z:mix(previous.z,next.z,alpha)};
       const pose=interpolatePlayerAnimation(previous.animation,next.animation,alpha);
-      const inventory={slots:next.slots,mainHand:next.slots[next.selected],offhand:next.slots[40]};
+      const inventory=equipment??{slots:[]};
+      pose.seated=next.seated;
       animatePlayerModel(model,position,pose,1,inventory);
       syncEquipment(model,inventory,pose);
       shadeEntity(model,this.world,{...position,y:position.y+(next.eyeOffset??1.62)});
-      tag.position.y=next.crouching?1.84:2.13;
+      tag.position.y=2.075-(pose.crouch??0)*.246;
       model.visible=!next.dead;
     }
   }

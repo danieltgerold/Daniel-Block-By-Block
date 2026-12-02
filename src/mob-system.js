@@ -352,15 +352,15 @@ export class MobSystem {
       return carried ? { ...data, companionCarried:carried } : data;
     }) };
   }
-  networkSnapshot(data) {
+  networkSnapshot(data,prior=data) {
+    const baseline=new Map(prior.map(state=>[state.id,state]));
     const current=new Map(this.entities.map(mob=>[mob.id,mob]));
     this.entities=data.flatMap(state=>{
       const definition=TYPES.get(state.type);
       if(!definition)return [];
       const mob=current.get(state.id)??new LivingMob(definition,state.id,state,state);
-      const previous=mob.pose();
-      const {pose,type,...properties}=state;
-      Object.assign(mob,properties,pose,{previous});
+      const {type,...properties}=state;
+      Object.assign(mob,properties,{previous:baseline.get(state.id)??state});
       return [mob];
     });
     this.active=this.entities;

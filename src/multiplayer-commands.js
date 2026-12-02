@@ -1,6 +1,7 @@
 import { COMMANDS, applyCommand, commandCompletions, parseCoordinates } from './chat-commands.js';
 
-export const MULTIPLAYER_PROTOCOL = 1;
+export const MULTIPLAYER_PROTOCOL = 2;
+export const MULTIPLAYER_SOCKET_PROTOCOL = 'templecraft-v2';
 export const PLAYER_LIMIT = 4;
 export const WORLD_KEY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 export function normalizeWorldKey(value = '') {

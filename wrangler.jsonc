@@ -5,6 +5,7 @@
   "routes": [{ "pattern": "templecraft.net/*", "zone_name": "templecraft.net" }],
   "workers_dev": false,
   "preview_urls": false,
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

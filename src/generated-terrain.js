@@ -90,12 +90,22 @@ export class GeneratedTerrain {
   constructor(seed,version=GENERATOR_VERSION) {
     this.seed = seedHash(seed);
     this.chunks = new Map();
+    this.columnsByPosition=new Map();
     this.cacheLimit=CACHE_LIMIT;
     this.noise = (x,z,salt)=>noise(this.seed,x,z,salt);
     this.spawn = this.findSpawn();
     this.caves=new CaveGeneration((x,z)=>this.raw(x,z),(x,z,salt)=>sequence(hash(this.seed,x,z,salt)),this.spawn,GENERATED_TOP,version);
   }
-  raw(x,z) { return biomeColumn(this.noise,x,z); }
+  raw(x,z) {
+    const id=key(x,z);
+    let column=this.columnsByPosition.get(id);
+    if(!column){
+      column=biomeColumn(this.noise,x,z);
+      this.columnsByPosition.set(id,column);
+      if(this.columnsByPosition.size>16384)this.columnsByPosition.delete(this.columnsByPosition.keys().next().value);
+    }
+    return column;
+  }
   heightAt(x,z) { return this.raw(x,z).surface; }
   findSpawn() {
     for (let r=0;r<=80;r++) for (let z=-r;z<=r;z++) for (let x=-r;x<=r;x++) {

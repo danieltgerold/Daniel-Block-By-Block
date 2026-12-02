@@ -64,7 +64,29 @@ export class ChunkRenderer {
     this.pendingWork=true;
   }
 
-  worldChanged({x,y,z,id,previousId,state,previousState}) {
+  worldChanged({x,y,z,id,previousId,state,previousState,regions}) {
+    if(regions){
+      const dirty=new Map();
+      for(const [key,{minY,maxY,terrain}] of regions){
+        const [cx,cz]=key.split(',').map(Number);
+        const candidate=this.candidates.get(key);
+        if(candidate){
+          candidate.exact=false;
+          candidate.box.min.y=Math.min(candidate.box.min.y,minY);
+          candidate.box.max.y=Math.max(candidate.box.max.y,maxY+1.5);
+        }
+        for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+          const neighbor=chunkKey(cx+dx,cz+dz);
+          dirty.set(neighbor,terrain||dirty.get(neighbor));
+        }
+      }
+      for(const [key,terrain] of dirty){
+        const chunk=this.chunks.get(key);
+        if(chunk){chunk.terrainDirty||=terrain;this.markWater(chunk);}
+      }
+      this.needsCulling=this.pendingWork=true;
+      return;
+    }
     const next=BLOCK_TYPES.get(id),previous=BLOCK_TYPES.get(previousId);
     const opaqueChanged=blockOpaque(next?{definition:next,state:state??next.defaultState}:null)
       !==blockOpaque(previous?{definition:previous,state:previousState??previous.defaultState}:null);

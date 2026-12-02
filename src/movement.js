@@ -341,7 +341,7 @@ export class MovementController {
     if (result.ok) this.customReach = false;
     return result;
   }
-  configureSettings(updates) {
+  configureSettings(updates,{confirmed=false}={}) {
     if (!Object.entries(updates).every(([key, value]) => Object.hasOwn(DEFAULT_SETTINGS, key)
       && Number.isFinite(value) && (key === 'size' ? value > 0 : value >= 0))) {
       return { ok: false, error: 'Use a finite nonnegative number, or a positive size.' };
@@ -354,7 +354,7 @@ export class MovementController {
       this.player.x - 0.3 * next.size, this.player.z + 0.3 * next.size,
       this.player.z - 0.3 * next.size, this.player.y + 1.8 * next.size + effective.jump];
     if (!derived.every(Number.isFinite)) return { ok: false, error: 'Effective values would overflow; the setting was not changed.' };
-    if (Object.hasOwn(updates, 'size') && this.world?.intersectsPlayer(this.player, next.size)) {
+    if (!confirmed && Object.hasOwn(updates, 'size') && this.world?.intersectsPlayer(this.player, next.size)) {
       return { ok: false, error: 'Cannot resize here: the new collision box would intersect solid blocks.' };
     }
     this.settings = next;
@@ -502,6 +502,43 @@ export class MovementController {
     if (exit) this.player.grounded = exit.grounded ?? false;
   }
 
+  matchPreviousPose() {this.previous=snapshot(this.player);}
+
+  movementModifiers() {
+    const slowed=this.eating.active || this.bow.active;
+    return {walkSpeedScale:this.effective.speed/DEFAULT_WALK_SPEED,useSlowdown:slowed ? .2 : 1,
+      canSprint:!slowed&&(this.gameMode==='creative'||this.vitals.hunger>6),
+      canFly:this.gameMode==='creative',jumpVelocity:this.jumpLaunchVelocity*this.size};
+  }
+
+  movementStep(input, gameplay, modifiers = this.movementModifiers(), {prediction=false}={}) {
+    this.previous = snapshot(this.player);
+    const wasFlying = this.player.flying;
+    // Overrides let deterministic measurements exercise this exact controller.
+    const controls = gameplay ? { ...this.readInput(), mining: this.miningHeld, swing: this.swingQueued, ...input } : { yaw: input.yaw, pitch: input.pitch };
+    if (this.player.riding && controls.crouch) {
+      if (prediction) {
+        const exit=this.world.boats.exitPosition(this.player.riding,this);
+        if(exit)this.leaveBoat(exit);
+      } else this.world.boats.dismount(this);
+    }
+    const riding = Boolean(this.player.riding);
+    if (riding) {
+      this.boatControls = gameplay && input.forward === undefined ? { ...controls,
+        forwardHeld:this.heldKeys.has('KeyW'), backHeld:this.heldKeys.has('KeyS') } : controls;
+      const aimYaw = this.limitBoatAim(controls.yaw ?? this.player.animation.aimYaw);
+      tickPlayerAnimation(this.player.animation, { aimYaw, aimPitch:controls.pitch, swing:controls.swing, mining:controls.mining });
+      this.player.fovMultiplier += (1 - this.player.fovMultiplier) * .5;
+      if(prediction && this.player.riding.riders[0]===this) this.world.boats.stepBoat(this.player.riding,{prediction:true});
+    } else if (!this.sleeping) stepPlayer(this.player, { ...controls,...modifiers,
+      toggleFlight: this.flightToggles % 2 === 1 }, this.world);
+    this.flightToggles = 0;
+    if (wasFlying && !this.player.flying) this.lastSpacePressTick = -Infinity;
+    this.swingQueued = false;
+    this.sprintRequested = false;
+    return riding;
+  }
+
   update(frameSeconds, input = {}) {
     if (this.vitals.dead) this.die();
     const gameplay = input.gameplayEnabled !== false && !this.vitals.dead && !this.sleeping;
@@ -523,36 +560,10 @@ export class MovementController {
       }
       this.reactions.tick();
       if (this.vitals.protectionTicks > 0) this.vitals.protectionTicks--;
-      this.previous = snapshot(this.player);
-      const wasFlying = this.player.flying;
       const before = { x: this.player.x, y: this.player.y, z: this.player.z, jumpCount: this.player.jumpCount, sprintImpulseCount: this.player.sprintImpulseCount };
-      // Overrides let deterministic measurements exercise this exact controller.
-      const controls = gameplay ? { ...this.readInput(), mining: this.miningHeld, swing: this.swingQueued, ...input } : { yaw: input.yaw, pitch: input.pitch };
-      if (this.player.riding && controls.crouch) this.world.boats.dismount(this);
-      const riding = Boolean(this.player.riding);
-      if (riding) {
-        this.boatControls = gameplay && input.forward === undefined ? { ...controls,
-          forwardHeld:this.heldKeys.has('KeyW'), backHeld:this.heldKeys.has('KeyS') } : controls;
-        const aimYaw = this.limitBoatAim(controls.yaw ?? this.player.animation.aimYaw);
-        tickPlayerAnimation(this.player.animation, { aimYaw, aimPitch:controls.pitch, swing:controls.swing, mining:controls.mining });
-        this.player.fovMultiplier += (1 - this.player.fovMultiplier) * .5;
-      } else if (!this.sleeping) stepPlayer(this.player, { ...controls,
-        walkSpeedScale: this.effective.speed / DEFAULT_WALK_SPEED,
-        useSlowdown: this.eating.active || this.bow.active ? .2 : 1,
-        canSprint: !(this.eating.active || this.bow.active) && (this.gameMode === 'creative' || this.vitals.hunger > 6),
-        canFly: this.gameMode === 'creative', toggleFlight: this.flightToggles % 2 === 1,
-        jumpVelocity: this.jumpLaunchVelocity * this.size }, this.world);
-      this.flightToggles = 0;
-      if (wasFlying && !this.player.flying) this.lastSpacePressTick = -Infinity;
-      this.swingQueued = false;
-      this.sprintRequested = false;
+      const riding=this.movementStep(input,gameplay);
       this.accumulator -= MOVEMENT.fixedStep;
       this.totalSteps++;
-      if(this.predictOnly) {
-        tickHeldItemAnimation(this.player.animation,this.inventory.mainHand,this.inventory.offhand);
-        this.particles?.step();
-        continue;
-      }
       if (!this.sharedSimulation) this.world?.step?.(MOVEMENT.fixedStep);
       tickSleep(this);
       if (this.world?.lava && !this.vitals.dead) {
@@ -589,18 +600,6 @@ export class MovementController {
     result.flying = this.player.flying;
     result.eyeHeight = this.previous.eyeOffset + (this.player.eyeOffset - this.previous.eyeOffset) * alpha;
     return result;
-  }
-
-  reconcilePosition(state) {
-    const p=this.player;
-    const dx=state.x-p.x, dy=state.y-p.y, dz=state.z-p.z;
-    const distance=Math.hypot(dx,dy,dz);
-    if (distance<.12) return;
-    const factor=distance>3 ? 1 : .36;
-    for (const [axis,delta] of [['x',dx],['y',dy],['z',dz]]) {
-      p[axis]+=delta*factor; this.previous[axis]+=delta*factor;
-    }
-    if (factor===1) for (const axis of ['vx','vy','vz']) p[axis]=state[axis]??0;
   }
 
   leaveBed() { return wakePlayer(this); }

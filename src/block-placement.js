@@ -36,7 +36,7 @@ export class BlockPlacement {
     if (cancel) { this.controller.placementPresses = 0; this.controller.placementRepeat = 0; }
   }
 
-  tick() {
+  tick(pressAims = []) {
     if (!this.canInteract()) { this.release(true); return false; }
     if (this.controller.bow?.active) { this.controller.bow.tick(); return false; }
     if (this.controller.placementRepeat > 0) this.controller.placementRepeat--;
@@ -45,7 +45,7 @@ export class BlockPlacement {
     this.controller.placementPresses = 0;
     let placed = false;
     for (let i = 0; i < presses; i++) {
-      placed = this.attempt() || placed;
+      placed = this.attempt(pressAims[i]) || placed;
       this.controller.placementRepeat = 4;
     }
     if (this.controller.placementHeld && this.controller.placementRepeat === 0) {
@@ -57,10 +57,10 @@ export class BlockPlacement {
     return placed;
   }
 
-  attempt() {
+  attempt(aim = this.getAim()) {
     if (!this.canInteract()) { this.release(true); return false; }
     const { controller, world } = this, { inventory } = controller;
-    const { yaw, pitch } = this.getAim();
+    const { yaw, pitch } = aim;
     if (controller.miningHeld || controller.bow.active || controller.eating.active) return false;
     const hand = inventory.rightClickHand, slot = inventory.handSlot(hand);
     const stack = slot === null ? null : inventory.slots[slot], item = ITEMS.get(stack?.id);
