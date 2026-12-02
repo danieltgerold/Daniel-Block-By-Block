@@ -162,7 +162,7 @@ export function damageLivingMob(mob, amount, { system, attacker, attackDirection
   }
   const {defense,toughness} = mobArmor(mob);
   const applied = armorEligible(source) ? armorDamage(damage, defense,toughness) : damage;
-  const playerHit = attacker && attacker === (system?.world.getPlayers?.()[0] ?? system?.player);
+  const playerHit = attacker && (system?.world.getPlayers?.() ?? [system?.player]).includes(attacker);
   if (playerHit) mob.lastPlayerHit = system.tickCount;
   mob.health = Math.max(0, mob.health - applied);
   mob.hurtTicks = 10;
@@ -208,7 +208,7 @@ export class MobSystem {
     if (natural) equipHostile(mob,this.world);
     definition.onSpawn?.(mob,this,natural);
     this.entities.push(mob);
-    if (!this.player || withinRange(mob, this.player)) this.active.push(mob);
+    if (!this.player || (this.world.getPlayers?.()??[this.player]).some(player=>withinRange(mob,player))) this.active.push(mob);
     return mob;
   }
   summon(type, controller, at) {
@@ -331,25 +331,39 @@ export class MobSystem {
   }
   tick() {
     this.tickCount++;
-    this.player = this.world.getPlayers?.()[0];
+    const players=this.world.getPlayers?.() ?? [];
+    this.player = players[0];
     if (this.player) this.spawnOrigin ??= this.world.findSpawn();
     this.pathBudget = 1;
-    this.active = this.player ? this.entities.filter(mob => mob.riding || this.companions.hasWork(mob) || withinRange(mob, this.player)) : [...this.entities];
+    this.active = this.player ? this.entities.filter(mob => mob.riding || this.companions.hasWork(mob) || players.some(player=>withinRange(mob,player))) : [...this.entities];
     for (const mob of [...this.active]) {
       mob.tick(this);
       this.tickAudio(mob);
       if (!mob.alive && isCompanion(mob)) this.companions.death(mob);
     }
-    pushLivingEntities(this.world, this.active, this.world.getLivingPlayer?.());
+    pushLivingEntities(this.world,this.active,this.world.getLivingPlayers?.() ?? this.world.getLivingPlayer?.());
     this.entities = this.entities.filter(mob => mob.deathTicks < 20);
     this.active = this.active.filter(mob => mob.deathTicks < 20);
-    if (this.player && this.world.doMobSpawning && this.tickCount % 400 === 0) this.spawnPass(this.player);
+    if (this.player && this.world.doMobSpawning && this.tickCount % 400 === 0) this.spawnPass(players[Math.floor(this.tickCount/400)%players.length]);
   }
   save() {
     return { tick: this.tickCount, serial: this.serial, spawnOrigin: this.spawnOrigin, entities: this.entities.map(mob => {
       const data = mob.save(), carried = this.companions.snapshot(mob);
       return carried ? { ...data, companionCarried:carried } : data;
     }) };
+  }
+  networkSnapshot(data) {
+    const current=new Map(this.entities.map(mob=>[mob.id,mob]));
+    this.entities=data.flatMap(state=>{
+      const definition=TYPES.get(state.type);
+      if(!definition)return [];
+      const mob=current.get(state.id)??new LivingMob(definition,state.id,state,state);
+      const previous=mob.pose();
+      const {pose,type,...properties}=state;
+      Object.assign(mob,properties,pose,{previous});
+      return [mob];
+    });
+    this.active=this.entities;
   }
   load(data) {
     this.tickCount = data?.tick ?? 0;

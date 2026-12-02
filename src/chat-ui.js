@@ -219,7 +219,9 @@ export class ChatUI {
       if (escape) { consume(event); if (!event.repeat) this.leaveBed(); return; }
       if (debugKey || code==='F5' || action==='camera') { consume(event); return; }
       if (event.target===this.elements['chat-input']) {
-        if (event.key==='Tab') { consume(event); this.complete(event.shiftKey); }
+        if (this.service.multiplayer && ['ArrowUp','ArrowDown'].includes(event.key) && this.service.completions(this.elements['chat-input'].value).length) {
+          consume(event);this.highlightSuggestion(event.key==='ArrowUp'?-1:1);
+        } else if (event.key==='Tab') { consume(event); this.complete(event.shiftKey); }
         else if (!event.isComposing && event.key==='Enter') { consume(event); if (!event.repeat) this.sendFromBed(); }
       }
       return;
@@ -234,7 +236,7 @@ export class ChatUI {
       this.developerSequence.feed(event);
       consume(event); return;
     }
-    if (this.developerSequence.feed(event)) {
+    if (!this.service.multiplayer && this.developerSequence.feed(event)) {
       consume(event);
       if (this.controller.enableDeveloperMode()) this.service.reply('You have entered developer mode.');
       return;
@@ -257,6 +259,9 @@ export class ChatUI {
       return;
     }
     if (this.mode === 'chat') {
+      if(this.service.multiplayer && ['ArrowUp','ArrowDown'].includes(event.key) && this.service.completions(this.elements['chat-input'].value).length) {
+        consume(event);this.highlightSuggestion(event.key==='ArrowUp'?-1:1);return;
+      }
       if (event.key === 'Tab') { consume(event); this.complete(event.shiftKey); return; }
       if (code === 'F5' || debugKey) { consume(event); return; }
       if (!event.isComposing && (event.key === 'Enter' || escape)) {
@@ -330,9 +335,38 @@ export class ChatUI {
     if (worldActions.has(action)) this.onGameAction(action, false);
   }
 
+  refreshSuggestions(index = this.completion?.index ?? -1) {
+    if(!this.chatOpen)return;
+    const matches=this.service.completions(this.elements['chat-input'].value);
+    this.renderCompletions(matches,index);
+  }
+
+  highlightSuggestion(direction) {
+    const matches=this.service.completions(this.elements['chat-input'].value);
+    if (!matches.length) return;
+    const index=this.completion?.index??(direction===1?-1:0);
+    this.completion={index:(index+direction+matches.length)%matches.length};
+    this.refreshSuggestions(this.completion.index);
+  }
+
+  fillSuggestion(value) {
+    const field=this.elements['chat-input'];
+    field.value=value;
+    field.focus({preventScroll:true});
+    field.setSelectionRange(value.length,value.length);
+    this.completion=null;
+    this.refreshSuggestions();
+  }
+
   complete(reverse = false) {
     const field = this.elements['chat-input'];
     if (field.selectionStart !== field.value.length || field.selectionEnd !== field.value.length) return;
+    if(this.service.multiplayer) {
+      const matches=this.service.completions(field.value);
+      const value=matches[this.completion?.index??0];
+      if(value)this.fillSuggestion(value);
+      return;
+    }
     if (!this.completion || this.completion.lastValue !== field.value) {
       const matches = this.service.completions(field.value);
       if (!matches.length) { this.renderCompletions([]); return; }
@@ -370,6 +404,11 @@ export class ChatUI {
       option.textContent = value.trimEnd();
       option.className = index === selected ? 'completion-selected' : '';
       option.setAttribute('role', 'option');
+      if(this.service.multiplayer) {
+        option.classList.add('online-completion');
+        option.addEventListener('pointerdown', event=>event.preventDefault());
+        option.addEventListener('click',()=>this.fillSuggestion(value));
+      }
       option.setAttribute('aria-selected', String(index === selected));
       return [option, this.document.createTextNode('  ')];
     });

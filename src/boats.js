@@ -345,6 +345,15 @@ export class BoatSystem {
       ({id,wood,x,y,z,yaw,vx,vy,vz,damage,turnRate,submergedTicks}));
   }
 
+  networkSnapshot(saved) {
+    const existing=new Map([...this.entities].map(boat=>[boat.id,boat]));
+    this.entities=new Set(saved.map(state=>{
+      const boat=existing.get(state.id)??createBoat(state.id,state.wood,state,state.yaw);
+      const previous={...boat.previous,x:boat.x,y:boat.y,z:boat.z,yaw:boat.yaw,leftPhase:boat.leftPhase,rightPhase:boat.rightPhase};
+      Object.assign(boat,state,{previous});
+      return boat;
+    }));
+  }
   load(saved = []) {
     this.clear();
     this.serial = 0;

@@ -61,14 +61,14 @@ export class RandomBlockTicks {
     }
 
     if (!world.randomTickSpeed) return;
-    const player = world.getPlayers?.()[0];
+    const players = world.getPlayers?.() ?? [];
     for (const { origin: [x, y, z] } of [...this.sections.values()]) {
-      if (player) {
+      if (players.length && !players.some(player => {
         const dx = Math.max(x - player.x, 0, player.x - (x + SIZE));
         const dy = Math.max(y - player.y, 0, player.y - (y + SIZE));
         const dz = Math.max(z - player.z, 0, player.z - (z + SIZE));
-        if (dx * dx + dy * dy + dz * dz > ACTIVE_RANGE ** 2) continue;
-      }
+        return dx * dx + dy * dy + dz * dz <= ACTIVE_RANGE ** 2;
+      })) continue;
       for (let sample = 0; sample < world.randomTickSpeed; sample++) {
         const index = Math.floor(world.random() * 4096);
         const block = world.blockAt(x + (index & 15), y + ((index >>> 4) & 15), z + (index >>> 8));

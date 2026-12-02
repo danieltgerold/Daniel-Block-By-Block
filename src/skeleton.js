@@ -52,7 +52,7 @@ export const SKELETON = Object.freeze({
   tick(mob,system) {
     const {world,tickCount:tick} = system;
     const target = mob.rangedAttacker?.alive && distance(mob,mob.rangedAttacker)<=16
-      ? mob.rangedAttacker : world.getPlayerTarget?.();
+      ? mob.rangedAttacker : world.getPlayerTarget?.(mob);
     const medium = livingFluid(world,mob);
     if (mobInHazard(world,mob) || medium.inWater) {
       mob.bowTicks=-1;

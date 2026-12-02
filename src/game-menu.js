@@ -24,6 +24,7 @@ export class GameMenu {
     this.difficulty?.addEventListener('input', () => {
       const world = this.controller?.world;
       if (!world) return;
+      if(this.online) {if(this.online.canEditWorld)this.online.setting('difficulty',Number(this.difficulty.value));return;}
       world.setDifficulty(Number(this.difficulty.value));
       this.difficultyValue.value = DIFFICULTIES[world.difficulty];
     });
@@ -36,6 +37,7 @@ export class GameMenu {
     this.time.addEventListener('input', () => this.setTime(Number(this.time.value)));
     this.randomTicks.addEventListener('input', () => {
       if (!this.controller) return;
+      if(this.online) {if(this.online.canEditWorld)this.online.setting('randomTickSpeed',Number(this.randomTicks.value));return;}
       this.controller.world.randomTickSpeed = Number(this.randomTicks.value);
       this.randomValue.value = this.randomTicks.value;
     });
@@ -61,6 +63,7 @@ export class GameMenu {
 
   show(page, focus = true) {
     if (page === 'player' && (this.controller || this.home !== 'settings')) return;
+    if(this.online && !this.online.canEditWorld && page!=='home')return;
     if (this.page === 'skin-editor' && page !== 'skin-editor') this.closeSkinEditor();
     this.page = page;
     this.pending = null;
@@ -81,6 +84,13 @@ export class GameMenu {
     if (!button || this.panel.inert) return;
     const { menuPage, binding, resetBinding, worldRule, gameMode, timePreset } = button.dataset;
     const world = this.controller?.world;
+    if(this.online && (worldRule || gameMode || timePreset!==undefined)) {
+      if(!this.online.canEditWorld)return;
+      if(worldRule)this.online.setting(worldRule,!world[worldRule]);
+      else if(gameMode)this.online.setting('gameMode',gameMode);
+      else this.setTime(Number(timePreset));
+      return;
+    }
     if (menuPage === 'title') this.onTitle();
     else if (menuPage) this.show(menuPage === 'home' ? this.home : menuPage);
     else if (binding) this.beginBinding(binding);
@@ -93,6 +103,15 @@ export class GameMenu {
     else if (world && worldRule) { world[worldRule] = !world[worldRule]; this.syncWorld(); }
     else if (world && gameMode) { this.controller.setGameMode(gameMode); this.syncWorld(); }
     else if (world && timePreset !== undefined) this.setTime(Number(timePreset));
+  }
+
+  onlinePermission(channel = null) {
+    this.online=channel;
+    const locked=Boolean(channel&&!channel.canEditWorld);
+    for(const button of this.root.querySelectorAll('[data-menu-view="home"] [data-menu-page]')) {
+      if(['settings','world','controls','display','audio','skins'].includes(button.dataset.menuPage))button.hidden=locked;
+    }
+    if(locked&&this.page!=='home'&&!this.root.hidden)this.show('home');
   }
 
   renderBindings() {
@@ -183,6 +202,7 @@ export class GameMenu {
   }
 
   setTime(phase) {
+    if(this.online) {if(this.online.canEditWorld)this.online.setting('phase',phase);return;}
     this.controller?.world.clock.setPhase(phase);
     this.syncTime(true);
   }

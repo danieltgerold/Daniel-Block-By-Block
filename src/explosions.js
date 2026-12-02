@@ -71,10 +71,12 @@ export class Explosions {
   }
   ownerKey(owner) {
     if (owner?.definition) return { mob: owner.id };
+    if (owner?.networkId) return { playerId:owner.networkId };
     if (owner && owner === this.world.getPlayers?.()[0]) return { player: true };
     return null;
   }
   resolveOwner(key) {
+    if(key?.playerId)return this.world.getPlayers?.().find(player=>player.networkId===key.playerId);
     return key?.player ? this.world.getPlayers?.()[0] : this.world.mobs.entities.find(mob => mob.id === key?.mob);
   }
   prime(x, y, z, { owner = null, chain = false } = {}) {
@@ -123,8 +125,8 @@ export class Explosions {
       const damage = Math.floor((impact * impact + impact) / 2 * 8 * range + 1);
       hits.push({ entity, type, damage, x: dx * factor, y: eyeY * factor, z: dz * factor, impact });
     };
-    const player = world.getPlayers?.()[0];
-    if (player && world.isPlayerAlive?.() !== false) collect(player, 'player', () => playerBounds(player), player.eyeOffset ?? 1.62);
+    const players=world.getLivingPlayers?.() ?? (world.isPlayerAlive?.()===false ? [] : world.getPlayers?.()??[]);
+    for(const player of players) collect(player, 'player', () => playerBounds(player), player.eyeOffset ?? 1.62);
     for (const mob of world.mobs.entities) if (mob.alive && mob !== source) {
       collect(mob, 'mob', () => mob.bounds, mob.definition.eyeHeight ?? mob.height * .85);
     }
@@ -138,9 +140,9 @@ export class Explosions {
     // Clear destroyed piles before any mob or block can drop new items.
     if (dropHits.length) drops.applyBlastHits(dropHits);
     for (const { entity, type, damage, x, y, z, impact } of nearby) {
-      if (type === 'player') world.hitPlayer?.(damage, 'explosion', owner);
+      if (type === 'player') world.hitPlayer?.(damage, 'explosion', owner, undefined, entity);
       if (type === 'mob') world.mobs.takeDamage(entity, damage, owner, null, 'explosion');
-      if (impact > 0 && !(type === 'player' && world.getGameMode?.() === 'creative' && entity.flying)) {
+      if (impact > 0 && !(type === 'player' && world.getGameMode?.(entity) === 'creative' && entity.flying)) {
         entity.vx = (entity.vx ?? 0) + x;
         entity.vy = (entity.vy ?? 0) + y;
         entity.vz = (entity.vz ?? 0) + z;

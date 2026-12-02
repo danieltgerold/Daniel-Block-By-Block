@@ -246,8 +246,9 @@ const supportedKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLe
 const snapshot = p => ({ x: p.x, y: p.y, z: p.z, eyeOffset: p.eyeOffset, fovMultiplier: p.fovMultiplier, animation: { ...p.animation } });
 
 export class MovementController {
-  constructor(world = null) {
+  constructor(world = null, {shared = false} = {}) {
     this.world = world;
+    this.sharedSimulation = shared;
     this.player = createPlayer();
     if (world?.topY) Object.assign(this.player, world.findSpawn());
     this.accumulator = 0;
@@ -267,7 +268,7 @@ export class MovementController {
     this.inventory = new PlayerInventory({ onDrop: stack => this.throwItem(stack) });
     this.drops = new DroppedItems(world, this.inventory);
     this.melee = new Melee(this);
-    if (world) {
+    if (world && !shared) {
       world.droppedItems = this.drops;
       if (world.mobs?.companions) world.mobs.companions.controller = this;
       world.onDrop = (stack, at) => this.drops.spawn(stack.id, stack.count, at,{stack});
@@ -296,7 +297,7 @@ export class MovementController {
     this.reactions = new PlayerReactions(); this.deathEquipment = null;
     this.vitals.onDamage = () => this.reactions.hurt();
     this.vitals.onDrown = () => this.particles?.bubbles(this.eyePosition(),this.size);
-    if (world) {
+    if (world && !shared) {
       world.getPlayerData = () => this.savePlayer();
       const previousLoad = world.onLoad;
       world.onLoad = (data,shift) => { previousLoad?.(data,shift); this.loadPlayer(data.player ?? data.world?.player ?? {}); };
@@ -514,10 +515,10 @@ export class MovementController {
       if(this.vitals.dead) {
         this.previous=snapshot(this.player);
         this.accumulator-=MOVEMENT.fixedStep;this.totalSteps++;
-        this.world?.step?.(MOVEMENT.fixedStep);
+        if (!this.sharedSimulation) this.world?.step?.(MOVEMENT.fixedStep);
         this.reactions.advanceDeath(MOVEMENT.fixedStep);
         this.particles?.step();
-        this.drops.step(this.player,{pickup:false});
+        if (!this.sharedSimulation) this.drops.step(this.player,{pickup:false});
         continue;
       }
       this.reactions.tick();
@@ -547,7 +548,12 @@ export class MovementController {
       this.sprintRequested = false;
       this.accumulator -= MOVEMENT.fixedStep;
       this.totalSteps++;
-      this.world?.step?.(MOVEMENT.fixedStep);
+      if(this.predictOnly) {
+        tickHeldItemAnimation(this.player.animation,this.inventory.mainHand,this.inventory.offhand);
+        this.particles?.step();
+        continue;
+      }
+      if (!this.sharedSimulation) this.world?.step?.(MOVEMENT.fixedStep);
       tickSleep(this);
       if (this.world?.lava && !this.vitals.dead) {
         tickHazards(this.world, this.player, playerBounds(this.player), (damage, source) => this.world.hitPlayer(damage, source),
@@ -565,7 +571,7 @@ export class MovementController {
       if (this.gameMode === 'survival' && this.vitals.hunger <= 6) this.player.sprinting = false;
       if (this.vitals.dead) this.die();
       else this.onTick?.(this.player);
-      this.drops.step(this.player,{pickup:!this.vitals.dead});
+      if (!this.sharedSimulation) this.drops.step(this.player,{pickup:!this.vitals.dead});
     }
     this.accumulator = Math.max(0, this.accumulator);
   }
@@ -583,6 +589,18 @@ export class MovementController {
     result.flying = this.player.flying;
     result.eyeHeight = this.previous.eyeOffset + (this.player.eyeOffset - this.previous.eyeOffset) * alpha;
     return result;
+  }
+
+  reconcilePosition(state) {
+    const p=this.player;
+    const dx=state.x-p.x, dy=state.y-p.y, dz=state.z-p.z;
+    const distance=Math.hypot(dx,dy,dz);
+    if (distance<.12) return;
+    const factor=distance>3 ? 1 : .36;
+    for (const [axis,delta] of [['x',dx],['y',dy],['z',dz]]) {
+      p[axis]+=delta*factor; this.previous[axis]+=delta*factor;
+    }
+    if (factor===1) for (const axis of ['vx','vy','vz']) p[axis]=state[axis]??0;
   }
 
   leaveBed() { return wakePlayer(this); }
@@ -662,7 +680,7 @@ export class MovementController {
     if(this.vitals.dead)this.accumulator=remainingWorldTime;
     return true;
   }
-  savePlayer() { return { x:this.player.x,y:this.player.y,z:this.player.z,...this.vitals.toJSON(),settings:{...this.settings},customReach:this.customReach,gameMode:this.gameMode,bedSpawn:this.bedSpawn??null,burnTicks:this.player.burnTicks??0,burnPulse:this.player.burnPulse??20,inventory:this.inventory.save(),drops:this.drops.save() }; }
+  savePlayer({ includeDrops = true } = {}) { return { x:this.player.x,y:this.player.y,z:this.player.z,...this.vitals.toJSON(),settings:{...this.settings},customReach:this.customReach,gameMode:this.gameMode,bedSpawn:this.bedSpawn??null,burnTicks:this.player.burnTicks??0,burnPulse:this.player.burnPulse??20,inventory:this.inventory.save(),...(includeDrops ? {drops:this.drops.save()} : {}) }; }
   loadPlayer(data = {}) {
     this.setGameMode(data.gameMode);
     this.customReach = data.customReach === true;

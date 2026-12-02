@@ -8,9 +8,10 @@ const within = (point,{ min,max },padding=0) => axes.every(axis =>
   point[axis]>=min[axis]-padding && point[axis]<=max[axis]+padding);
 const solid = { solidOnly:true, collisionShapes:true };
 const throwTypes = new Set(['egg', 'snowball', 'ender.pearl']);
+const targets = world => world.getPlayerTargets?.() ?? [world.getPlayerTarget?.()].filter(Boolean);
 function projectileImpact(world, projectile, from, direction, speed, radius = 0) {
-  const player = world.getPlayerTarget?.();
-  const local = projectile.playerShot ? world.getPlayers?.()[0] : null;
+  const players = targets(world);
+  const local = projectile.playerShot ? world.getPlayers?.().find(player=>!projectile.shooter?.networkId||player.networkId===projectile.shooter.networkId) : null;
   const life = projectile.shooter?.projectileLife;
   const shooter = local && (!projectile.kind || life !== undefined && life === local.projectileLife) ? local : projectile.shooter;
   const expand = bounds => radius ? {
@@ -26,9 +27,9 @@ function projectileImpact(world, projectile, from, direction, speed, radius = 0)
     const hit = rayBox(from,direction,min,max,nearest);
     if (hit && (!block && !entity || hit.distance < nearest)) { nearest = hit.distance; entity = candidate; }
   };
-  if (player) check(player,playerBounds(player));
+  for (const player of players) check(player,playerBounds(player));
   for (const mob of world.mobs.entities) if (mob.alive) check(mob,mob.bounds);
-  return { player, shooter, block, entity, nearest };
+  return { players, shooter, block, entity, nearest };
 }
 export class Arrows {
   constructor(world) { this.world = world; this.entities = []; this.serial = 0; }
@@ -55,7 +56,7 @@ export class Arrows {
   }
   tick() { this.entities = this.entities.filter(arrow => this.move(arrow)); }
   move(arrow) {
-    const world = this.world, player = world.getPlayerTarget?.();
+    const world = this.world;
     const from = arrow.previous = { x:arrow.x,y:arrow.y,z:arrow.z };
     if (arrow.y < -64 || !arrow.lodged && ++arrow.age > 2400) return false;
     if (arrow.kind) return this.moveThrown(arrow,from);
@@ -65,7 +66,7 @@ export class Arrows {
       const same = support && axes.every(axis => support[axis] === arrow.lodged[axis]);
       if (same) {
         if (++arrow.lodgedTicks >= 1200) return false;
-        if (arrow.pickup && player && within(arrow,playerBounds(player),.18) && world.pickupArrow?.()) {
+        if (arrow.pickup && targets(world).some(player=>within(arrow,playerBounds(player),.18)&&world.pickupArrow?.(player))) {
           world.onSound?.('item.pickup');
           return false;
         }
@@ -81,7 +82,7 @@ export class Arrows {
     const speed = Math.hypot(arrow.vx,arrow.vy,arrow.vz);
     if (!speed) { arrow.vy = -.05; return true; }
     const direction = arrow.direction = { x:arrow.vx/speed,y:arrow.vy/speed,z:arrow.vz/speed };
-    const { block, shooter, entity, nearest } = projectileImpact(world,arrow,from,direction,speed);
+    const { players, block, shooter, entity, nearest } = projectileImpact(world,arrow,from,direction,speed);
 
     Object.assign(arrow,pointAt(from,direction,nearest));
     const wet = world.fluids.touchesPath(from,arrow,.015,.03);
@@ -90,7 +91,7 @@ export class Arrows {
       if (entity.definition?.avoidProjectile?.(entity,world)) return false;
       const base = Math.ceil(speed*2);
       const damage = base + (arrow.critical ? Math.floor(world.random()*(Math.floor(base/2)+2)) : 0);
-      const applied = entity === player ? world.hitPlayer?.(damage,'projectile',shooter,direction)
+      const applied = players.includes(entity) ? world.hitPlayer?.(damage,'projectile',shooter,direction,entity)
         : world.mobs.takeDamage(entity,damage,shooter,direction,'projectile');
       if (applied > 0) { world.onSound?.('arrow.entity',arrow); return false; }
       arrow.vx *= -.1; arrow.vy *= -.1; arrow.vz *= -.1;

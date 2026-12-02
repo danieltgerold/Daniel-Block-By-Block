@@ -7,8 +7,8 @@ import { DEFAULT_DAY_TIME, WORLD_RULE_DEFAULTS, validRandomTickSpeed } from './w
 import { resolveSeed } from './generated-terrain.js';
 
 export class TitleMenu {
-  constructor(document, { onPlay, onSettings, store, random = Math.random }) {
-    Object.assign(this, { document, onPlay, onSettings, store, random });
+  constructor(document, { onPlay, onHost, onJoin, onSettings, store, random = Math.random }) {
+    Object.assign(this, { document, onPlay, onHost, onJoin, onSettings, store, random });
     this.root = document.getElementById('title-menu');
     this.views = [...this.root.querySelectorAll('[data-title-view]')];
     this.form = document.getElementById('create-world');
@@ -52,6 +52,26 @@ export class TitleMenu {
       if (button?.dataset.titlePage) this.openPage(button.dataset.titlePage);
       else if (button?.dataset.slotAction) this.slotAction(button.dataset.slotAction, Number(button.dataset.slot));
     });
+    this.onlineStatus = document.getElementById('multiplayer-status');
+    document.getElementById('join-world-form')?.addEventListener('submit', event => {
+      event.preventDefault(); this.run(this.onlineStatus, () => this.onJoin(document.getElementById('join-world-key').value));
+    });
+    document.getElementById('enter-online-world')?.addEventListener('click', () => {
+      const session = this.onlineSession;
+      if (!session) return;
+      this.onlineSession = null;
+      this.onPlay(session);
+    });
+    document.getElementById('cancel-online-world')?.addEventListener('click', () => {
+      this.onlineSession?.channel.close();
+      this.onlineSession=null;
+      this.show('multiplayer');
+    });
+    document.getElementById('copy-title-world-key')?.addEventListener('click', async () => {
+      const status = document.getElementById('online-ready-status');
+      try { await navigator.clipboard.writeText(this.onlineSession.channel.key); status.textContent='World key copied.'; }
+      catch { status.textContent='Select the displayed world key to copy it.'; }
+    });
     this.fileInput.addEventListener('change', () => {
       const file = this.fileInput.files[0];
       this.fileInput.value = '';
@@ -79,6 +99,9 @@ export class TitleMenu {
 
   async openPage(page, slot) {
     if (this.busy) return;
+    if (page === 'host') { this.hosting=true; page='worlds'; }
+    else if (page==='worlds' && this.page==='title') this.hosting=false;
+    if (page==='title' && this.page==='worlds' && this.hosting) page='multiplayer';
     if (page === 'create' && this.page !== 'create') {
       if (!WORLD_SLOTS.includes(slot) || this.records.has(slot)) return;
       this.slot = slot;
@@ -118,6 +141,7 @@ export class TitleMenu {
   refreshSlots() { return this.run(this.slotStatus, () => this.loadSlots()); }
 
   renderSlots() {
+    this.document.getElementById('world-slots-title').textContent=this.hosting?'Host World':'Singleplayer';
     this.slotList.replaceChildren(...WORLD_SLOTS.map(slot => {
       const record = this.records.get(slot);
       const row = this.element('section', '', 'world-slot');
@@ -127,7 +151,11 @@ export class TitleMenu {
         const date = new Date(record.lastPlayed).toLocaleString([], { dateStyle:'medium', timeStyle:'short' });
         row.append(heading, this.element('p', WORLD_TYPES[record.type].label+' ? '+GAME_MODES[record.gameMode]),
           this.element('p','Last played '+date,'world-slot-date'));
-        actions.append(this.slotButton(slot,'play','Play',true), this.slotButton(slot,'rules','Game Rules'),
+        if (this.hosting || record.online) {
+          actions.append(this.slotButton(slot,'host',record.online?'Reconnect':'Host World',true));
+          if(record.online)actions.append(this.slotButton(slot,'export','Export'));
+        }
+        else actions.append(this.slotButton(slot,'play','Play',true), this.slotButton(slot,'rules','Game Rules'),
           this.slotButton(slot,'export','Export'), this.slotButton(slot,'delete','Delete'));
       } else {
         row.append(heading);
@@ -174,10 +202,11 @@ export class TitleMenu {
         this.ruleName.textContent = record.name;
         this.show('rules');
       });
-    } else if (action === 'play' || action === 'export') {
+    } else if (action === 'host' || action === 'play' || action === 'export') {
       this.run(this.slotStatus, async () => {
         const snapshot = await this.store.read(record);
         if (action === 'export') downloadWorld(this.document,snapshot);
+        else if (action==='host') await this.onHost(record,snapshot);
         else this.onPlay({ ...restoreWorld(snapshot), record });
       });
     }
@@ -219,6 +248,7 @@ export class TitleMenu {
 
   show(page) {
     if (page === 'title' && this.page !== 'title') {
+      this.hosting=false;
       this.document.getElementById('title-splash').textContent =
         TEMPLECRAFT_SPLASHES[Math.floor(this.random() * TEMPLECRAFT_SPLASHES.length)];
     }
@@ -238,9 +268,18 @@ export class TitleMenu {
       const session = createLocalWorld({ name: fields.name.value, type: fields.type.value, gameMode: fields.gameMode.value,
         seed:fields.seed.value, difficulty:Number(fields.difficulty.value), dayTime:fields.dayTime.valueAsNumber,
         rules:this.readRules(fields) });
-      const record = await this.store.create(this.slot, captureWorld(session));
-      this.onPlay({ ...session, record });
+      const snapshot=captureWorld(session);
+      const record = await this.store.create(this.slot, snapshot);
+      if(this.hosting) await this.onHost(record,snapshot);
+      else this.onPlay({ ...session, record });
     });
+  }
+
+  ready(session) {
+    this.onlineSession=session;
+    this.document.getElementById('title-world-key').textContent=session.channel.key;
+    this.document.getElementById('online-ready-status').textContent='';
+    this.show('online-ready');
   }
 
   readRules(fields) {

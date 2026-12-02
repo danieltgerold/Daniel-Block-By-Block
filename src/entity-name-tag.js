@@ -36,11 +36,24 @@ function labelMaterial(name) {
   return material;
 }
 
-export function createNameTag(name, modelHeight) {
-  const material = labelMaterial(name), label = new THREE.Sprite(material);
+function canvasMaterial(name, document) {
+  const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+  ctx.font='bold 18px monospace';
+  canvas.width=Math.ceil(ctx.measureText(name).width)+12;
+  canvas.height=24;
+  ctx.fillStyle='rgba(18,20,25,.70)';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.font='bold 18px monospace';ctx.textBaseline='middle';
+  ctx.fillStyle='#fff';ctx.fillText(name,6,13);
+  const map=new THREE.CanvasTexture(canvas);
+  map.colorSpace=THREE.SRGBColorSpace;map.minFilter=map.magFilter=THREE.NearestFilter;
+  return new THREE.SpriteMaterial({map,transparent:true,depthTest:true,depthWrite:false});
+}
+
+export function createNameTag(name, modelHeight, document) {
+  const material = document ? canvasMaterial(name,document) : labelMaterial(name), label = new THREE.Sprite(material);
   label.name = name + ' nametag';
   label.center.set(.5,0);
-  label.scale.set(material.map.image.width*.02,.22,1);
+  label.scale.set(material.map.image.width*.22/material.map.image.height,.22,1);
   label.position.y = modelHeight + .2;
   return label;
 }

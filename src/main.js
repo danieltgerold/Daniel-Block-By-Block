@@ -47,6 +47,7 @@ import { BreakingIndicator } from './breaking-indicator.js';
 import { ChatUI, isTextEntry } from './chat-ui.js';
 import { createPlayerModel, animatePlayerModel, nextCameraMode, updatePlayerCamera,
   createEmptyHand, updateEmptyHand, sizeFirstPersonView, renderPlayerScene, syncEquipment } from './player-visuals.js';
+import { MultiplayerService } from './multiplayer-client.js';
 import './style.css';
 import './menu-art/escape-menu-art.css';
 import './game-menu.css';
@@ -132,6 +133,7 @@ function targetBlock(feet = controller.renderState()) {
 function clearInput(options) { controller?.pause(options); }
 function runGameAction(action, pressed) {
   if (!session) return;
+  if(session.channel)return session.channel.action(action,pressed,yaw,pitch);
   if (action === 'use') {
     if (pressed) placement.press(); else placement.release();
   } else if (action === 'attack') {
@@ -140,6 +142,7 @@ function runGameAction(action, pressed) {
 }
 function renderInputMode(mode) {
   active = mode === 'playing';
+  session?.channel?.mode(mode);
   if (active && !enteredPlay) { enteredPlay = true; controller.melee.startCharged(); }
   gameMenu.open(mode === 'menu' || mode === 'title-settings', mode === 'title-settings' ? 'settings' : 'home');
   if (mode !== 'sign') signEditor?.hide();
@@ -236,9 +239,69 @@ const chatUI = new ChatUI({ document, window, controller: null, clearInput, requ
   onHitboxToggle: () => renderPreferences.setHitboxes(!renderPreferences.showHitboxes), storage: profileStorage });
 signEditor = new SignEditor(document,chatUI);
 companionPanel = new CompanionPanel(document,chatUI);
-const titleMenu = new TitleMenu(document, {
-  store: worldStore, onPlay: enterWorld, onSettings: () => chatUI.setMode('title-settings'),
+const multiplayer = new MultiplayerService(profileStorage);
+const activeWorldKey=document.getElementById('active-world-key');
+const copyActiveWorldKey=document.getElementById('copy-active-world-key');
+copyActiveWorldKey.addEventListener('click',async()=>{
+  const current=session;
+  try {
+    await navigator.clipboard.writeText(current.channel.key);
+    copyActiveWorldKey.textContent='Copied';
+    setTimeout(()=>{if(session===current)copyActiveWorldKey.textContent='Copy World Key';},1300);
+  } catch { copyActiveWorldKey.textContent='Select the key to copy'; }
 });
+
+const titleMenu = new TitleMenu(document, {
+  store: worldStore, onPlay: enterWorld, onHost: hostWorld,
+  onJoin: async key=>openOnline(await multiplayer.connect(key,chatUI.profile.player.displayName)),
+  onSettings: () => chatUI.setMode('title-settings'),
+});
+
+async function hostWorld(record,snapshot) {
+  record=await worldStore.beginHosting(record);
+  const name=chatUI.profile.player.displayName;
+  const result=await multiplayer.request('host',{worldId:record.id,revision:record.revision,snapshot,name});
+  if(result.snapshot) {
+    await worldStore.finishHosting(record,result.snapshot);
+    await titleMenu.loadSlots();
+    titleMenu.show('worlds');
+    titleMenu.slotStatus.textContent='The hosted save was recovered. You can open or host it again.';
+    return;
+  }
+  openOnline({...await multiplayer.connect(result.key,name),record});
+}
+function openOnline(next) {
+  next.channel.onDisconnect=message=>{
+    titleMenu.onlineSession=null;
+    titleMenu.show('multiplayer');
+    titleMenu.onlineStatus.textContent=message;
+  };
+  titleMenu.ready(next);
+}
+function beginOnlinePlay(next) {
+  const {channel}=next;
+  const updateMenu=()=>{
+    gameMenu.onlinePermission(channel);
+    if(gameMenu.page==='world'&&!gameMenu.root.hidden)gameMenu.syncWorld();
+  };
+  chatUI.service.multiplayer=channel;
+  activeWorldKey.hidden=false;
+  activeWorldKey.querySelector('strong').textContent=channel.key;
+  copyActiveWorldKey.textContent='Copy World Key';
+  quitButton.textContent=channel.role==='owner'?'Save & End Session':'Leave World';
+  updateMenu();
+  channel.attach(next,{chatUI,inventoryUI,scene,
+    onSound:(sound,at,detail)=>world.onSound?.(sound,at,detail),
+    onRoster:updateMenu,
+    onWorld:()=>{if(gameMenu.page==='world'&&!gameMenu.root.hidden)gameMenu.syncWorld();},
+    onSign:at=>{const block=world.blockAt(at.x,at.y,at.z);if(block)signEditor.open(block);},
+    onClose:message=>{
+      if(session!==next || next.quitting)return;
+      leaveWorld();
+      titleMenu.show('multiplayer');
+      titleMenu.onlineStatus.textContent=message;
+    }});
+}
 
 function showTitle() {
   impactAudio.listener = null;
@@ -328,8 +391,10 @@ function enterWorld(next) {
   controller.developerMode = developerMode;
   ({ yaw, pitch } = next.view ?? DEFAULT_WORLD_VIEW);
   cameraMode = 0; enteredPlay = false; previousTime = null;
-  next.saves = new WorldSaveQueue(worldStore,next.record,() => captureWorld(next, { yaw, pitch }));
-  next.autosave = setInterval(() => saveSession({ automatic:true }),20000);
+  if(!next.channel){
+    next.saves = new WorldSaveQueue(worldStore,next.record,() => captureWorld(next, { yaw, pitch }));
+    next.autosave = setInterval(() => saveSession({ automatic:true }),20000);
+  }
   showSaveError('');
   startNote.textContent = '';
   hud.resetFrames();
@@ -345,6 +410,7 @@ function enterWorld(next) {
   chatUI.attachWorld(controller, inventoryUI);
   gameMenu.controller = controller;
   connectWorld();
+  if(next.channel)beginOnlinePlay(next);
   titleMenu.show(null);
   music.setScene('world');
   canvas.setAttribute('aria-label', next.name);
@@ -356,6 +422,12 @@ function enterWorld(next) {
 function leaveWorld() {
   renderer.setAnimationLoop(null);
   clearInterval(session.autosave);
+  session.channel?.close();
+  session.channel?.replica?.dispose();
+  chatUI.service.multiplayer=null;
+  gameMenu.onlinePermission();
+  activeWorldKey.hidden=true;
+  quitButton.textContent='Save & Quit';
   showSaveError('');
   active = false;
   developerMode = controller.developerMode;
@@ -396,7 +468,8 @@ function showSaveError(message) {
 
 async function saveSession({ automatic = false, quit = false } = {}) {
   const current = session;
-  if (!current || current.quitting || automatic && current.saves.pending) return;
+  if (!current || current.quitting || automatic && current.saves?.pending) return;
+  if(current.channel)return endOnlinePlay(current);
   if (quit) {
     current.quitting = true;
     quitButton.disabled = true;
@@ -423,13 +496,27 @@ async function saveSession({ automatic = false, quit = false } = {}) {
   }
 }
 
+async function endOnlinePlay(current) {
+  if(current.channel.role!=='owner' || !current.record){leaveWorld();return;}
+  current.quitting=true;quitButton.disabled=true;gameMenu.panel.inert=true;
+  try {
+    current.confirmedSave??=await multiplayer.request('end',{worldId:current.record.id,key:current.channel.key});
+    await worldStore.finishHosting(current.record,current.confirmedSave.snapshot);
+    if(session===current)leaveWorld();
+  } catch(error) {
+    showSaveError(error.message||'Could not synchronize the hosted save. Try again.');
+  } finally {
+    current.quitting=false;quitButton.disabled=false;gameMenu.panel.inert=false;
+  }
+}
+
 quitButton.addEventListener('click', () => {
   if (chatUI.mode === 'menu') saveSession({ quit:true });
 });
 document.getElementById('retry-world-save').addEventListener('click', () => saveSession());
 document.getElementById('export-world-backup').addEventListener('click', () => {
   if (!session) return;
-  try { downloadWorld(document,captureWorld(session,{ yaw,pitch })); }
+  try { downloadWorld(document,session.confirmedSave?.snapshot??captureWorld(session,{ yaw,pitch })); }
   catch { showSaveError('Could not export this backup. Try again.'); }
 });
 
@@ -519,8 +606,9 @@ function animate(time) {
   if (renderer.getPixelRatio()!==visualQuality.pixelRatio(preferredRatio)) resizeRenderer();
   const dt = previousTime === null ? 0 : (time - previousTime) / 1000;
   previousTime = time;
-  if (gameSimulationRunning(chatUI.mode)) {
-    controller.update(dt, { yaw, pitch, gameplayEnabled: active });
+  if(active)session.channel?.aim(yaw,pitch);
+  if (session.channel || gameSimulationRunning(chatUI.mode)) {
+    controller.update(session.channel?Math.min(dt,.2):dt, { yaw, pitch, gameplayEnabled: active });
   }
   if (chatUI.mode === 'companion' && time >= nextCompanionUpdate) {
     companionPanel.update();
@@ -581,15 +669,17 @@ function refreshWorldView() {
     getFaceMaterial('fire').map=getFaceTexture(fire);
     updateTerrainFlame(fire);
   }
+  const entityAlpha=session.channel?.alpha??controller.accumulator/.05;
+  session.channel?.replica.render(entityAlpha);
   // Camera pose/FOV must be current before entity culling, including F5 changes.
-  droppedRenderer.update(controller.drops, controller.accumulator / .05, camera, visualQuality);
-  fallingRenderer.update(world.falling, controller.accumulator / .05, camera);
-  primedTntRenderer.update(world.explosions, controller.accumulator / .05, camera);
-  mobRenderer.update(world.mobs, controller.accumulator / .05, camera, visualQuality.settings.animationStep);
-  boatRenderer.update(world.boats, controller.accumulator / .05, camera, visualQuality.settings.animationStep);
+  droppedRenderer.update(controller.drops, entityAlpha, camera, visualQuality);
+  fallingRenderer.update(world.falling, entityAlpha, camera);
+  primedTntRenderer.update(world.explosions, entityAlpha, camera);
+  mobRenderer.update(world.mobs, entityAlpha, camera, visualQuality.settings.animationStep);
+  boatRenderer.update(world.boats, entityAlpha, camera, visualQuality.settings.animationStep);
   signText.update(world,camera);
   pumpkinMask.hidden=cameraMode!==0 || !world.playerWearsPumpkin() || controller.vitals.dead;
-  arrowRenderer.update(world.arrows,controller.accumulator/.05,camera);
+  arrowRenderer.update(world.arrows,entityAlpha,camera);
   const body = controller.player;
   const burning = !controller.vitals.dead && showsFlames(world, body, playerBounds(body));
   const tick = controller.totalSteps + controller.accumulator / MOVEMENT.fixedStep;
@@ -608,7 +698,7 @@ function refreshWorldView() {
   breakingIndicator.update(breaking, target, world, camera);
   if (renderPreferences.showHitboxes) hitboxes.update([{ id: chatUI.profile.player.id, ...position, local: true }, ...controller.drops.piles.map(p => ({
     id: `drop:${p.id}`, bounds: { min: { x: p.x - .125, y: p.y, z: p.z - .125 }, max: { x: p.x + .125, y: p.y + .25, z: p.z + .125 } },
-  })), ...mobRenderer.hitboxEntries(), ...boatRenderer.hitboxEntries()], cameraMode, true);
+  })), ...(session.channel?.replica.hitboxEntries()??[]), ...mobRenderer.hitboxEntries(), ...boatRenderer.hitboxEntries()], cameraMode, true);
   else if(hitboxes.group.visible)hitboxes.update([],cameraMode,false);
   return position;
 }

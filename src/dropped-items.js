@@ -87,9 +87,9 @@ export class DroppedItems {
       this.transitions = this.transitions.filter(effect => !destroyed.has(effect.targetId));
     }
   }
-  step(player, {pickup=true}={}) {
+  step(player, {pickup=true, collectors = pickup ? [{ player, inventory:this.inventory }] : []}={}) {
     this.time += .05;
-    const bounds = pickup ? pickupBounds(player) : null;
+    const nearby = collectors.map(({player,inventory})=>({bounds:pickupBounds(player),inventory}));
     let pickedUp = false;
     for (const pile of this.piles) {
       pile.lots = pile.lots.filter(l => l.expires > this.time + 1e-8);
@@ -111,14 +111,17 @@ export class DroppedItems {
         if (this.world.lava?.sample(min,max).inWater || this.world.fire?.touches(min,max)
           || this.world.cactusCount && touchesCactus(this.world,{min,max})) { pile.lots = []; pile.count = 0n; continue; }
       }
-      const touches = bounds && pile.x + .125 > bounds.min.x && pile.x - .125 < bounds.max.x
-        && pile.y + .25 > bounds.min.y && pile.y < bounds.max.y
-        && pile.z + .125 > bounds.min.z && pile.z - .125 < bounds.max.z;
-      if (touches && this.inventory.capacity(pile.item,undefined,pile.stackData)) {
-        const before = pile.count;
-        for (const lot of pile.lots) if (lot.pickup <= this.time + 1e-8 && lot.count) lot.count = this.inventory.insert(pile.item, lot.count,undefined,pile.stackData);
-        pile.lots = pile.lots.filter(l => l.count > 0n); pile.count = lotCount(pile.lots, this.time);
-        pickedUp ||= pile.count < before;
+      for (const {bounds,inventory} of nearby) {
+        const touches = pile.x + .125 > bounds.min.x && pile.x - .125 < bounds.max.x
+          && pile.y + .25 > bounds.min.y && pile.y < bounds.max.y
+          && pile.z + .125 > bounds.min.z && pile.z - .125 < bounds.max.z;
+        if (touches && inventory.capacity(pile.item,undefined,pile.stackData)) {
+          const before = pile.count;
+          for (const lot of pile.lots) if (lot.pickup <= this.time + 1e-8 && lot.count) lot.count = inventory.insert(pile.item, lot.count,undefined,pile.stackData);
+          pile.lots = pile.lots.filter(l => l.count > 0n); pile.count = lotCount(pile.lots, this.time);
+          pickedUp ||= pile.count < before;
+        }
+        if (!pile.count) break;
       }
     }
     if (pickedUp) this.onPickup?.();

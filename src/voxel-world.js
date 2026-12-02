@@ -233,6 +233,7 @@ export class VoxelWorld {
     this.behaviorBlocks.delete(coordinateKey);
     if (definition?.behavior) this.behaviorBlocks.set(coordinateKey, { x, y, z });
     for (const listener of this.listeners) listener({ x, y, z, id, previousId, state, previousState });
+    if (this.networkReplica) return true;
     if (id === 'water' || previousId === 'water') for (const [dx,,dz] of Object.values(DIRECTIONS)) {
       const cane = this.blockAt(x+dx,y+1,z+dz);
       if (cane?.id === 'sugar.cane') cane.definition.behavior.neighborChanged(this,cane);
@@ -452,8 +453,8 @@ export class VoxelWorld {
       this.leafSupport.tick();
       this.randomTicks.tick();
       this.falling.tick();
-      const player = this.getPlayers?.()[0];
-      trackInhabited(this, player);
+      const players = this.getPlayers?.() ?? [], player = players[0];
+      trackInhabited(this, players);
       if (this.type !== 'superflat' && !this.generator) decorateFlowers(this, player);
       this.mobs.tick();
       // Riders keep the pose captured at the start of their mob tick so

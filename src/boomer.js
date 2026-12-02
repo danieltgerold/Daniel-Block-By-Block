@@ -78,7 +78,7 @@ export const BOOMER = Object.freeze({
     else coolFuse(mob);
   },
   tick(mob, system) {
-    const { world, tickCount } = system, player = world.getPlayerTarget?.();
+    const { world, tickCount } = system, player = world.getPlayerTarget?.(mob);
     const separation = player ? distance(mob, player) : Infinity;
     const visible = separation <= 16 && aimsAt(world, mob, player);
     if (visible) mob.lastSeen = { x: player.x, y: player.y, z: player.z, tick: tickCount };

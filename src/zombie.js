@@ -61,7 +61,7 @@ export const ZOMBIE = Object.freeze({
     sunlightBurn(world,mob);
   },
   tick(mob, system) {
-    const { world, tickCount } = system, local = world.getPlayerTarget?.();
+    const { world, tickCount } = system, local = world.getPlayerTarget?.(mob);
     const player = mob.rangedAttacker?.alive && distance(mob,mob.rangedAttacker)<=35 ? mob.rangedAttacker : local;
     if (mob.chaseTarget !== player) { mob.lastSight=-Infinity; mob.chaseTarget=player; mob.pursuing=false; }
     if (mobInHazard(world,mob)) {
@@ -91,7 +91,7 @@ export const ZOMBIE = Object.freeze({
       mob.attackPose = 8;
       world.onSound?.('mob.attack',mob,'zombie');
       const damage = 3 + ((ITEMS.get(mob.gear?.mainHand?.id)?.attack.damage ?? 1) - 1);
-      if (player === local) world.hitPlayer?.(damage,'melee',mob);
+      if (player === local) world.hitPlayer?.(damage,'melee',mob,undefined,player);
       else system.takeDamage(player,damage,mob);
     }
     if (mob.grounded && !mob.launched) {

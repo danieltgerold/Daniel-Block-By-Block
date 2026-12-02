@@ -7,7 +7,7 @@ const overlaps = (a, b) => axes.every(axis => a.min[axis] < b.max[axis] && a.max
 
 // Resolve the pairs from a single snapshot so iteration order cannot change
 // which neighbors overlap. Block collision clips the queued horizontal nudges.
-export function pushLivingEntities(world, mobs, player) {
+export function pushLivingEntities(world, mobs, players) {
   const buckets = new Map();
   const actors = mobs.filter(mob => mob.alive && !mob.riding).map(mob => ({
     entity: mob, id: mob.id, half: mob.width / 2, height: mob.height, bounds: mob.bounds, dx: 0, dz: 0,
@@ -34,7 +34,9 @@ export function pushLivingEntities(world, mobs, player) {
       for (const neighbor of buckets.get(key(x + dx, z + dz)) ?? []) if (neighbor.id > actor.id) pair(actor, neighbor);
     }
   }
-  if (player && !player.riding) {
+  const occupants=Array.isArray(players) ? players : players ? [players] : [];
+  for (const player of occupants) {
+    if (player.riding) continue;
     const half = .3 * player.size, height = (player.crouching ? 1.5 : 1.8) * player.size;
     const bounds = playerBounds(player, half, height);
     const local = { entity: player, id: 0, half, height, bounds, dx: 0, dz: 0 };

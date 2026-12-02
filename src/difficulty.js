@@ -11,20 +11,25 @@ export function difficultyDamage(amount, difficulty, hostile, explosion) {
   return difficulty === 3 ? amount * 1.5 : amount;
 }
 
-export function trackInhabited(world, player) {
-  if (!player) return;
-  const cx = chunkAt(player.x), cz = chunkAt(player.z), time = world.mobs.tickCount;
-  // Accumulate visits when entering/leaving a simulation square. Lookups add
-  // the ongoing visit, so ticking a stationary player touches no chunk maps.
-  if (world.inhabitedCenter?.x === cx && world.inhabitedCenter?.z === cz) return;
-  const active = new Set();
-  for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) active.add(`${cx+x},${cz+z}`);
+export function trackInhabited(world, players) {
+  const occupants=Array.isArray(players) ? players : players ? [players] : [];
+  const centers=new Map(occupants.map(({x,z})=>{
+    const cx=chunkAt(x), cz=chunkAt(z);
+    return [`${cx},${cz}`,[cx,cz]];
+  }));
+  const signature=[...centers.keys()].sort().join('|');
+  if(world.inhabitedCenter===signature)return;
+  const time = world.mobs.tickCount, active = new Set();
+  // Shared chunks count once even if multiple players are in range.
+  for(const [cx,cz] of centers.values()){
+    for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) active.add(`${cx+x},${cz+z}`);
+  }
   for (const [key, start] of world.inhabitedVisits) if (!active.has(key)) {
     world.inhabitedTicks.set(key, (world.inhabitedTicks.get(key) ?? 0) + time - start);
     world.inhabitedVisits.delete(key);
   }
   for (const key of active) if (!world.inhabitedVisits.has(key)) world.inhabitedVisits.set(key, time);
-  world.inhabitedCenter = { x: cx, z: cz };
+  world.inhabitedCenter = signature;
 }
 
 export function regionalSpecial(world, at) {

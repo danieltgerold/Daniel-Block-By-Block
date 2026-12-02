@@ -184,3 +184,10 @@ button.inventory-slot.selected-slot { border-color: #fff5c6; box-shadow: 0 0 0 1
   .inventory-top { gap: 6px; }
   .stack-count { font-size: 11px; }
 }
+
+#active-world-key { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+#active-world-key[hidden] { display: none; }
+#active-world-key strong, #title-world-key { font-family: monospace; user-select: text; }
+#join-world-form { display: grid; gap: .5rem; margin-block: .75rem; }
+#chat-completions .online-completion { cursor: pointer; pointer-events: auto; }
+#chat-completions .online-completion:hover { background-color: #4c6347; }

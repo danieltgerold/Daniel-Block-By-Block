@@ -100,11 +100,12 @@ export class ChatService {
   submit(value) {
     const text = value.trim();
     if (!text) return false;
+    if(this.multiplayer) {this.multiplayer.chat(text);return true;}
     if (text.startsWith('/')) { this.command(text); return true; }
     this.deliver({ senderId: this.profile.player.id, senderName: this.profile.player.displayName,
       text, kind: 'chat', recipientId: null }, { broadcast: true });
     return true;
   }
-  completions(text) { return commandCompletions(text); }
+  completions(text) { return this.multiplayer ? this.multiplayer.completions(text) : commandCompletions(text); }
   command(text) { applyCommand(this, text); }
 }

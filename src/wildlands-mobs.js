@@ -50,7 +50,7 @@ function pursue(mob,target,system,speed,damage,{freeze=false,climb=false}={}) {
     const { swingTicks } = mob.definition;
     if (swingTicks) mob.previous.attackPose = mob.attackPose = swingTicks;
     if (mob.definition.id === 'spider') world.onSound?.('mob.attack',mob,'spider');
-    world.hitPlayer?.(damage,'melee',mob);
+    world.hitPlayer?.(damage,'melee',mob,undefined,target);
   }
   if (!mob.launched && (mob.grounded || climb)) {
     if (!attack && !freeze && tick >= (mob.chaseAt??0) && system.requestPath()) {
@@ -83,9 +83,9 @@ export const SPIDER = Object.freeze({
       mob.effect=['speed','speed','strength','regeneration','invisibility'][Math.floor(world.random()*5)];
     }
   },
-  onHurt(mob,attacker,system) { if (attacker && attacker === system?.world.getPlayerTarget?.()) mob.engaged=true; },
+  onHurt(mob,attacker,system) { if (attacker && (system?.world.getPlayerTargets?.()??[system?.world.getPlayerTarget?.(mob)]).includes(attacker)) mob.engaged=true; },
   tick(mob,system) {
-    const {world,tickCount} = system, target=world.getPlayerTarget?.();
+    const {world,tickCount} = system, target=world.getPlayerTarget?.(mob);
     if (mob.attackTicks>0) mob.attackTicks--;
     if (mob.effect==='regeneration' && tickCount%50===0) mob.health=Math.min(16,mob.health+1);
     const range=target?distance(mob,target):Infinity, dark=brightness(world,mob)<.5;
@@ -136,7 +136,7 @@ function teleportToward(mob,world,target) {
 }
 function staring(world,mob,player) {
   const from=eye(player), to=eye(mob), dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z;
-  const length=Math.hypot(dx,dy,dz), {yaw,pitch}=world.getPlayerAim?.() ?? {yaw:player.animation?.aimYaw??0,pitch:player.animation?.aimPitch??0};
+  const length=Math.hypot(dx,dy,dz), {yaw,pitch}=world.getPlayerAim?.(player) ?? {yaw:player.animation?.aimYaw??0,pitch:player.animation?.aimPitch??0};
   const dot=(-Math.sin(yaw)*Math.cos(pitch)*dx+Math.sin(pitch)*dy-Math.cos(yaw)*Math.cos(pitch)*dz)/length;
   return length>0 && dot>1-.025/length && clearSight(world,from,to);
 }
@@ -176,15 +176,15 @@ export const ENDERMAN = Object.freeze({
   id:'enderman',health:40,width:.6,height:2.9,eyeHeight:2.55,suffocates:true,swingTicks:SWING_TICKS,
   visibility:{bounds:{radius:1.85,offset:{y:1.4}}},wander:{speed:.165},
   avoidProjectile(mob,world) { teleportRandom(mob,world,64); return true; },
-  onHurt(mob,attacker,system) { if (attacker && attacker === system?.world.getPlayerTarget?.()) anger(mob,system); },
+  onHurt(mob,attacker,system) { if (attacker && (system?.world.getPlayerTargets?.()??[system?.world.getPlayerTarget?.(mob)]).includes(attacker)) anger(mob,system); },
   tickState(mob) {
     if (mob.attackTicks > 0) mob.attackTicks--;
     if (mob.attackPose > 0) mob.attackPose--;
   },
   tick(mob,system) {
     const {world,tickCount:tick}=system;
-    const target=world.getPlayerTarget?.(), range=target?distance(mob,target):Infinity;
-    const stares=range<=64 && !world.playerWearsPumpkin?.() && staring(world,mob,target);
+    const target=world.getPlayerTarget?.(mob), range=target?distance(mob,target):Infinity;
+    const stares=range<=64 && !world.playerWearsPumpkin?.(target) && staring(world,mob,target);
     if (livingFluid(world,mob).inWater || exposedToRain(world,mob)) {
       system.takeDamage(mob,1,null,null,'water');
       if (mob.alive) teleportRandom(mob,world,8);

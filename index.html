@@ -75,8 +75,22 @@
       </section>
       <section class="esc-panel" data-title-view="multiplayer" aria-labelledby="multiplayer-title" hidden>
         <h1 id="multiplayer-title" tabindex="-1">Multiplayer</h1>
-        <p>Multiplayer hasn’t been implemented yet</p>
+        <button type="button" class="esc-button is-primary" data-title-page="host">Host World</button>
+        <form id="join-world-form">
+          <label for="join-world-key">World key</label>
+          <input id="join-world-key" type="text" autocomplete="off" maxlength="28" required />
+          <button class="esc-button" type="submit">Join World</button>
+        </form>
+        <p id="multiplayer-status" class="esc-status" role="status"></p>
         <button type="button" class="esc-button esc-footer" data-title-page="title">Back</button>
+      </section>
+      <section class="esc-panel" data-title-view="online-ready" hidden>
+        <h1 tabindex="-1">World ready</h1>
+        <p>World key <strong id="title-world-key"></strong></p>
+        <button class="esc-button" type="button" id="copy-title-world-key">Copy World Key</button>
+        <button class="esc-button is-primary" type="button" id="enter-online-world">Play</button>
+        <button class="esc-button" type="button" id="cancel-online-world">Back</button>
+        <p id="online-ready-status" class="esc-status" role="status"></p>
       </section>
     </main>
 
@@ -97,6 +111,10 @@
       <div class="esc-grid" id="world-save-recovery" hidden>
         <button class="esc-button" id="retry-world-save" type="button">Retry Save</button>
         <button class="esc-button" id="export-world-backup" type="button">Export Backup</button>
+      </div>
+      <div id="active-world-key" hidden>
+        <span>World key <strong></strong></span>
+        <button class="esc-button" type="button" id="copy-active-world-key">Copy World Key</button>
       </div>
       <button class="esc-button esc-footer" id="quit-to-title" type="button">Save &amp; Quit</button>
     </div>

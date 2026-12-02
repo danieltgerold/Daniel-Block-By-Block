@@ -79,6 +79,29 @@ export class WorldStore {
     });
   }
 
+  beginHosting(expected) {
+    return this.transaction('readwrite', (slots, _, read, finish) => {
+      read(slots.get(expected.slot), current => {
+        sameRevision(current, expected);
+        if (current.online) return finish(current);
+        const record = { ...current, revision:current.revision+1, online:true };
+        slots.put(record); finish(record);
+      });
+    }, ['slots']);
+  }
+
+  finishHosting(expected, snapshot) {
+    return this.transaction('readwrite', (slots, snapshots, read, finish) => {
+      read(slots.get(expected.slot), current => {
+        sameRevision(current, expected);
+        if (!current.online) throw new Error('This world is no longer hosted.');
+        const record=summary(current,snapshot,snapshot.lastPlayed);
+        delete record.online;
+        slots.put(record); snapshots.put(snapshot,record.id); finish(record);
+      });
+    });
+  }
+
   save(expected, snapshot) {
     return this.mutate(expected, (current, snapshots, _, store) => store(snapshot));
   }
@@ -96,6 +119,7 @@ export class WorldStore {
     return this.transaction('readwrite', (slots, snapshots, read, finish) => {
       read(slots.get(expected.slot), current => {
         sameRevision(current, expected);
+        if (current.online) throw new Error('End the hosted session before changing this slot.');
         change(current, snapshots, read, snapshot => {
           const record = summary(current, snapshot, snapshot.lastPlayed);
           slots.put(record);
@@ -110,6 +134,7 @@ export class WorldStore {
     return this.transaction('readwrite', (slots, snapshots, read) => {
       read(slots.get(expected.slot), current => {
         sameRevision(current, expected);
+        if (current.online) throw new Error('End the hosted session before deleting this slot.');
         slots.delete(current.slot);
         snapshots.delete(current.id);
       });

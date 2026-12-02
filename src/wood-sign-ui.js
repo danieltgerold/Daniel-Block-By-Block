@@ -24,7 +24,12 @@ export class SignEditor {
     if (!this.block) return;
     const {x,y,z,id}=this.block, world=this.chat.controller.world;
     const current=world.blockAt(x,y,z);
-    if (save&&current?.id===id) world.setBlock(x,y,z,id,{...current.state,front:checkedLines(this.front.value),back:checkedLines(this.back.value)});
+    if(save&&current?.id===id) {
+      const front=checkedLines(this.front.value),back=checkedLines(this.back.value);
+      const network=this.chat.service.multiplayer;
+      if(network)network.send({type:'sign',front,back});
+      else world.setBlock(x,y,z,id,{...current.state,front,back});
+    }
     this.hide(); this.chat.setMode('ready'); this.chat.resume();
   }
   hide() { this.root.hidden=true; this.block=null; }

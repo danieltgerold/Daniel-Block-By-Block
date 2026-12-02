@@ -142,7 +142,7 @@ export class BlockPlacement {
     }
     if (item?.use !== 'place') return false;
     if (!hit || !Math.hypot(hit.normal.x, hit.normal.y, hit.normal.z)) return false;
-    const placed = placeBlock(world, stack.id, hit, yaw, [controller.player]); if (!placed) return false;
+    const placed = placeBlock(world, stack.id, hit, yaw, world.getPlayers?.() ?? [controller.player]); if (!placed) return false;
     if (controller.gameMode !== 'creative') inventory.consumeSlot(slot);
     controller.requestSwing(hand);
     controller.lowerHand(hand);

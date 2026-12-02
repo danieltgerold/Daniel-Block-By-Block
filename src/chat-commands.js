@@ -58,7 +58,7 @@ export function commandCompletions(text) {
   if (!command?.setting || /\s/.test(argument)) return [];
   return 'default'.startsWith(argument.toLowerCase()) ? [`${command.name} default`] : [];
 }
-function parseCoordinates(values, origin) {
+export function parseCoordinates(values, origin) {
   const number = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?';
   const coordinate = `(?:${number}|~(?:${number})?)`;
   const whitespace = new RegExp(`^(${coordinate})\\s+(${coordinate})\\s+(${coordinate})$`, 'i');
