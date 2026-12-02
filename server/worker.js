@@ -3,6 +3,7 @@ import { HostedSimulation, SessionTermination } from './hosted-simulation.js';
 import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_SOCKET_PROTOCOL as protocol, createWorldKey, normalizeWorldKey } from '../src/multiplayer-commands.js';
 import { validateName } from '../src/chat.js';
 import { parseWorldExport } from '../src/world-save.js';
+import { COMPANION_ENDPOINT, handleCompanion } from './companion-api.js';
 
 const maxSave = 6 * 1024 * 1024;
 const reply = (data, status = 200) => Response.json(data, { status });
@@ -34,6 +35,7 @@ async function readBody(request, limit) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname.replace('/api/multiplayer/', '');
+    if (url.pathname === COMPANION_ENDPOINT) return handleCompanion(request, env);
     if (!url.pathname.startsWith('/api/multiplayer/')) return env.ASSETS.fetch(request);
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return fail('Open multiplayer from the Templecraft site.', 403);
@@ -106,6 +108,16 @@ export default {
 export class Directory extends DurableObject {
   register(digest) { return this.ctx.storage.put(digest, crypto.randomUUID()); }
   identify(key) { return this.ctx.storage.get(key); }
+  reserveCompanionReply() {
+    const day = Math.floor(Date.now() / 86_400_000);
+    return this.ctx.storage.transaction(async storage => {
+      const usage = await storage.get('companionAiUsage');
+      const count = usage?.day === day ? usage.count : 0;
+      if (count >= 200) return false;
+      await storage.put('companionAiUsage',{day,count:count+1});
+      return true;
+    });
+  }
   async reserve(key, value) {
     return this.ctx.storage.transaction(async storage => {
       const previous=await storage.get(key);

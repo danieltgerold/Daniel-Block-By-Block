@@ -1,8 +1,41 @@
-import { carriedSummary, companionRequest, explicitlyGiftsTool, mentionedItems, offlineReply, validReply } from './companion-dialogue.js';
-import { companionSituation, referenceFacts } from './companion-reference.js';
+import { carriedSummary, explicitlyGiftsTool, validReply } from './companion-dialogue.js';
+import { companionSituation } from './companion-reference.js';
 import { ITEMS } from './inventory.js';
 
 const poses = [1,2,3,2];
+
+async function requestDialogue(data, request, valid) {
+  const timeout = AbortSignal.timeout(11_000);
+  let response, result;
+  try {
+    response = await fetch('/api/companion',{method:'POST',signal:AbortSignal.any([request.signal,timeout]),
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    if (response.headers.get('Content-Type')?.includes('application/json')) result = await response.json();
+  } catch {
+    throw new Error(timeout.aborted ? 'Companion chat timed out. Try again.' : 'Could not connect to companion chat. Check your connection and try again.');
+  }
+  if (!response.ok || !valid(result)) {
+    throw new Error(result?.error || 'The companion server did not return a valid reply. Try again.');
+  }
+  return result;
+}
+
+export function executeCompanionAction(jobs, mob, action, text, aimed) {
+  if (action.intent === 'accept' && /\b(?:but|unless|if|instead|don['’]t)\b|^\s*(?:no|wait)\b/i.test(text)) {
+    return 'The player changed or qualified the offer. No agreement was accepted. Ask which terms they want.';
+  }
+  if (action.toolTerms === 'gift' && !explicitlyGiftsTool(text)) {
+    if (action.intent !== 'lend') return 'The player has not explicitly given the tool away. Ask if the tool should be returned.';
+    action = {...action,toolTerms:'loan'};
+  }
+  if (action.intent === 'gift' && !explicitlyGiftsTool(text)) {
+    return 'No items were transferred. Ask whether the player is offering a gift or payment.';
+  }
+  if (action.intent !== 'status' && /^(?:how|why|what|where) (?:do|does|can|would|should) (?:i|players?)\b/i.test(text)) {
+    return 'No job action was taken. The player asked for advice. Ask them to clarify what they want to know.';
+  }
+  return jobs.respond(mob,action,aimed);
+}
 
 export class CompanionPanel {
   constructor(document, chat) {
@@ -66,6 +99,8 @@ export class CompanionPanel {
     if (!this.mob) return;
     this.request?.abort();
     this.request = null;
+    if (this.pendingResult) this.remember('game',this.pendingResult);
+    this.pendingResult = null;
     this.finishLine();
     const state = this.jobs?.state(this.mob);
     if (state) state.conversing = false;
@@ -77,7 +112,8 @@ export class CompanionPanel {
   addRow(role, text) {
     const document = this.log.ownerDocument;
     const row = document.createElement('p'), speaker = document.createElement('strong'), content = document.createElement('span');
-    speaker.textContent = (role === 'user' ? 'You' : this.title.textContent) + ' ';
+    speaker.textContent = (role === 'user' ? 'You' : role === 'game' ? 'Game' : role === 'error' ? 'Connection error' : this.title.textContent) + ' ';
+    if (role === 'error') row.setAttribute('role','alert');
     content.textContent = text;
     row.append(speaker,content);
     this.log.append(row);
@@ -125,62 +161,53 @@ export class CompanionPanel {
     const text = this.field.value.trim(), mob = this.mob, jobs = this.jobs;
     if (!text || !mob || this.request || !jobs?.available(mob)) return;
     this.finishLine();
-    const inventory = carriedSummary(jobs.controller.inventory), history = this.history.slice(-6);
+    const history = this.history.filter(row => row.role !== 'error').slice(-8).map(row =>
+      row.role === 'game' ? {role:'assistant',content:'Game result: '+row.content} : row);
     const state = jobs.state(mob), revision = state.revision;
-    const context = { ...jobs.context(mob), aimed:this.aimed?.id ?? null };
+    const context = () => ({ ...jobs.context(mob), aimed:this.aimed?.id ?? null,anger:jobs.anger(mob) });
+    const inventory = () => carriedSummary(jobs.controller.inventory);
     this.field.value = '';
     this.remember('user',text);
     this.addRow('user',text);
-    const local = companionRequest(mob.definition.id,text,{ ...context,
-      lastReply:history.findLast(row => row.role === 'assistant')?.content });
-    if (local && (local.intent !== 'clarify' || /^(?:yes|yeah|yep|sure|okay|no)(?: please| thanks)?[.!]?$/i.test(text))) {
-      const reply = local.intent === 'clarify' ? local.reply : jobs.respond(mob,local,this.aimed);
-      if (reply) this.say(reply);
-      this.update();
-      return;
-    }
-    const situation = companionSituation(jobs.controller,mob);
     const request = this.request = new AbortController();
-    const deadline = setTimeout(() => request.abort(),10_000);
+    const current = () => this.request === request && this.mob === mob && this.jobs === jobs && jobs.available(mob);
+    const turn = {npc:mob.definition.id,message:text,history};
     this.update();
-    let result;
     try {
-      const response = await fetch('/api/companion',{ method:'POST',signal:request.signal,
-        headers:{'Content-Type':'application/json'},body:JSON.stringify({ npc:mob.definition.id,message:text,inventory,history,situation,context }) });
-      if (!response.ok) throw new Error('Dialogue endpoint unavailable');
-      result = await response.json();
-      if (!validReply(result)) throw new Error('Invalid reply');
-    } catch {
-      if (this.request === request) {
-        const ids = mentionedItems(text);
-        result = local ?? offlineReply(mob.definition.id,text,inventory,referenceFacts(text,ids,inventory,situation,[]),context);
+      const action = await requestDialogue({...turn,inventory:inventory(),context:context(),
+        situation:companionSituation(jobs.controller,mob)},request,validReply);
+      if (!current()) return;
+      if (['talk','clarify'].includes(action.intent)) {
+        this.say(action.reply);
+        return;
       }
-    } finally { clearTimeout(deadline); }
-    if (this.request !== request || this.mob !== mob || this.jobs !== jobs || !jobs.available(mob)) return;
-    this.request = null;
-    if (state.revision !== revision) {
-      this.say('Things changed while we were talking. Could you ask again?');
-      this.update();
-      return;
+      const outcome = state.revision !== revision && action.intent !== 'status'
+        ? 'The job or offer changed while the player was speaking. No action was taken. Ask the player to check the current terms and try again.'
+        : executeCompanionAction(jobs,mob,action,text,this.aimed);
+      if (!outcome) return;
+      this.pendingResult = outcome;
+      const narration = await requestDialogue({...turn,phase:'narrate',outcome,context:context(),inventory:inventory()},
+        request,row => typeof row?.reply === 'string' && row.reply.trim() && row.reply.length <= 650);
+      if (current()) {
+        this.pendingResult = null;
+        this.say(narration.reply);
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (this.pendingResult) {
+        this.remember('game',this.pendingResult);
+        this.addRow('game',this.pendingResult);
+        this.pendingResult = null;
+      }
+      const message = error.message;
+      this.remember('error',message);
+      this.addRow('error',message);
+    } finally {
+      if (this.request === request) {
+        this.request = null;
+        this.update();
+      }
     }
-    // A game question may mention the same verbs as work. Estimates and advice never start work.
-    if (/^(?:how|why|what|where) (?:do|does|can|would|should) (?:i|players?)\b/i.test(text) && !['talk','clarify'].includes(result.intent)) {
-      result = offlineReply(mob.definition.id,text,inventory,referenceFacts(text,mentionedItems(text),inventory,situation,[]),context);
-    }
-    if (result.toolTerms === 'gift' && !explicitlyGiftsTool(text)) {
-      result = result.intent === 'lend' ? { ...result, toolTerms:'loan' }
-        : { intent:'clarify',reply:'Should I return the tool when the work is done?' };
-    }
-    if (result.intent === 'gift') {
-      result = { intent:'clarify',reply:'Is that a gift, or payment for a job?' };
-    }
-    if (result.intent === 'accept' && (!/\b(?:yes|yeah|yep|agreed?|accept|deal|go ahead|sounds good|works for me)\b/i.test(text)
-        || /\b(?:no|not|but|if|unless|don.t)\b/i.test(text))) {
-      result = { intent:'clarify',reply:'Are you accepting the current offer?' };
-    }
-    const reply = ['talk','clarify'].includes(result.intent) ? result.reply : jobs.respond(mob,result,this.aimed);
-    if (reply) this.say(reply);
-    this.update();
   }
   updateSuggestions(mob,jobs) {
     const { offer,job,recovery } = jobs.state(mob);

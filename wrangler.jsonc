@@ -9,8 +9,12 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/multiplayer/*"]
+    "run_worker_first": ["/api/multiplayer/*", "/api/companion"]
   },
+  "ratelimits": [
+    { "name": "COMPANION_RATE_LIMIT", "namespace_id": "21403986", "simple": { "limit": 16, "period": 60 } }
+  ],
+  "ai": { "binding": "COMPANION_AI" },
   "durable_objects": {
     "bindings": [
       { "name": "DIRECTORY", "class_name": "Directory" },
