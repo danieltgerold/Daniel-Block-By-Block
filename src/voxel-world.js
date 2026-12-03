@@ -381,7 +381,7 @@ export class VoxelWorld {
   }
   save() {
     const player = this.getPlayerData?.() ?? this.playerData;
-    return { version: WORLD_VERSION, type:this.type, seed:this.seed, generatorVersion:this.generatorVersion, terrain: { baseY: this.baseY, layers: [...this.layers] }, falling: this.falling.save(),
+    return { ...(this.temples ? {temples:this.temples} : {}), version: WORLD_VERSION, type:this.type, seed:this.seed, generatorVersion:this.generatorVersion, terrain: { baseY: this.baseY, layers: [...this.layers] }, falling: this.falling.save(),
       dayTime: this.clock.dayTime, doMobSpawning: this.doMobSpawning, mobGriefing: this.mobGriefing,
       doDaylightCycle: this.doDaylightCycle, randomTickSpeed: this.randomTickSpeed, difficulty: this.difficulty,
       naturalRegeneration: this.naturalRegeneration, raining: this.raining,
@@ -392,6 +392,7 @@ export class VoxelWorld {
   load(saved) {
     const seed = (saved.world ?? saved).seed;
     const migration = migrateWorldData(saved); saved = migration.world;
+    this.temples = saved.temples;
     this.boats.clear();
     const old = [...this.edits()];
     for (const entity of this.furnaces.values()) { entity.onWake=null;entity.removed = true; entity.changed(); }
@@ -995,6 +996,7 @@ export class VoxelWorld {
     return { ...p, moved, blocked, grounded };
   }
   findSpawn(size = 1) {
+    if(this.temples?.dimension==='third-temple')return {x:.5,y:33,z:20.5};
     const center=this.generator?.spawn ?? {x:0,z:0};
     for (let radius = 0; radius <= 8; radius++) for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
       if (radius && Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;

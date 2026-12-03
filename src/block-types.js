@@ -54,6 +54,9 @@ export function registerBlockType(definition) {
   for (const listener of listeners) listener(block);
   return block;
 }
+registerBlockType({id:'temple.altar',name:'Temple Altar',color:'#ffff55',inventoryItem:false,
+  unbreakable:true,lightEmission:15,interaction:'temple',drops:[],
+  faces:{top:'glowstone',side:'gold.block',bottom:'gold.block'},particleTexture:'gold.block'});
 export function blockFaceTexture(id, axis, sign, state = BLOCK_TYPES.get(id)?.defaultState ?? {}) {
   const definition = BLOCK_TYPES.get(id);
   if (CROPS[id]) return state.attached ? `${id}.attached` : cropTexture(id, state.age ?? 0);

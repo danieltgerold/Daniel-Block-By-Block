@@ -1,3 +1,7 @@
+import { VoxelWorld } from './voxel-world.js';
+import { installTemples, travelTemple } from './temple-progression.js';
+import { TempleHUD } from './temple-hud.js';
+import './temple.css';
 import { trySleep } from './bed.js';
 import { DIRECTIONS } from './block-shapes.js';
 import * as THREE from 'three';
@@ -69,6 +73,7 @@ let profileStorage = null;
 try { profileStorage = window.localStorage; } catch { /* Session settings still work. */ }
 const renderPreferences = new RenderPreferences(document,profileStorage,()=>resizeRenderer());
 const skinPreference = new PlayerSkinPreference(document,profileStorage);
+const templeHUD = new TempleHUD(document);
 let session = null, world = null, controller = null, inventoryUI = null, chunks = null;
 let renderer, inventoryPreview, skinPreview, skinEditor, particleRenderer, breaking, placement;
 let signEditor;
@@ -415,6 +420,7 @@ function showTitle() {
 }
 
 function connectWorld() {
+  world.onTempleMessage = (_controller,text) => chatUI.service.reply(text);
   const getAim = () => ({ yaw:controller.limitBoatAim(yaw), pitch });
   const canInteract = () => active && document.pointerLockElement === canvas && document.hasFocus() && !document.hidden;
   const onEdit = (x, y, z) => chunks.invalidateBlock(x, z, true);
@@ -494,6 +500,7 @@ function enterWorld(next) {
   session = next;
   next.caveAmbience = new CaveAmbience();
   ({ world, controller } = next);
+  if(!next.channel)installTemples(world);
   controller.developerMode = developerMode;
   ({ yaw, pitch } = next.view ?? DEFAULT_WORLD_VIEW);
   cameraMode = 0; enteredPlay = false; previousTime = null;
@@ -527,6 +534,7 @@ function enterWorld(next) {
 }
 
 function leaveWorld() {
+  templeHUD.root.hidden=true;
   renderer.setAnimationLoop(null);
   clearInterval(session.autosave);
   if(session.channel)forgetOnline();
@@ -752,6 +760,11 @@ function animate(time) {
     world.light.tick(256);
   }
   else if(gameSimulationRunning(chatUI.mode))controller.update(dt,{yaw,pitch,gameplayEnabled:active});
+  if(!session.channel && world.templeTravel && travelTemple(world,[controller],options=>new VoxelWorld(options))) {
+    chunks.dispose();chunks=new ChunkRenderer(world,scene);applyRenderDistance();
+    previousTime=null;breaking.cancel();refreshWorldView();
+  }
+  templeHUD.update(world,controller.player,['playing','ready'].includes(chatUI.mode));
   if (chatUI.mode === 'companion' && time >= nextCompanionUpdate) {
     companionPanel.update();
     nextCompanionUpdate = time + 100;
@@ -825,7 +838,7 @@ function refreshWorldView() {
     camera.fov = fov;
     camera.updateProjectionMatrix();
   }
-  sky.update(world.clock, camera);
+  sky.update(world.clock, camera, world.temples?.dimension);
   if (world.fire.pending.size) {
     const fire=flameFrame(controller.totalSteps);
     getFaceMaterial('fire').map=getFaceTexture(fire);

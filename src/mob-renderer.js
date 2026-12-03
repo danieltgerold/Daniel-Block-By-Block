@@ -1,3 +1,4 @@
+import { verityBossVisual, terryBossVisual } from './temple-visuals.js';
 import { EntityVisibility } from './entity-visibility.js';
 import { lerpAngle } from './player-animation.js';
 import { shadeEntity } from './daylight-material.js';
@@ -12,6 +13,7 @@ import { boomerVisual } from './explosion-visuals.js';
 import { chickenVisual, spiderVisual, endermanVisual } from './wildlands-mob-visuals.js';
 
 const VISUALS = new Map([['pig', pigVisual], ['cow', cowVisual], ['sheep', sheepVisual], ['zombie', zombieVisual], ['jenny', jennyVisual], ['verity', verityVisual], ['skeleton', skeletonVisual], ['boomer', boomerVisual]]);
+VISUALS.set('verity.boss',verityBossVisual).set('terry.boss',terryBossVisual);
 VISUALS.set('chicken',chickenVisual).set('spider',spiderVisual).set('enderman',endermanVisual);
 const LINEAR = ['headYaw', 'headPitch', 'phase', 'walkAmount', 'deathTicks', 'attackPose', 'fuse'];
 

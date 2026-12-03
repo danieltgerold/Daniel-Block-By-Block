@@ -33,12 +33,39 @@ const furnace = data => object(data) && array(data.slots, stack) && data.slots.l
 const chest = data => object(data) && array(data.slots,stack) && data.slots.length===27
   && [null,-1,1].includes(data.partner ?? null);
 
-function validateWorld(world) {
+function validateTemples(state) {
+  if(state===undefined)return true;
+  if(!object(state)||state.version!==1||!['overworld','third-temple'].includes(state.dimension)
+    ||!has(state,['restored','opened'],v=>typeof v==='boolean')
+    ||!has(state.defeated,['verity','terry'],v=>typeof v==='boolean')
+    ||!has(state.sites,['jenny','verity','ruin'],cell)||!has(state.altars,['jenny','verity','ruin'],cell)
+    ||!whole(state.jenny)||!object(state.bosses)||!whole(state.bosses.verity)
+    ||!object(state.worlds)||!object(state.returns))return false;
+  if(state.dimension==='third-temple'||state.third!==undefined) {
+    if(!has(state.third,['terry','crown','return'],cell)||!whole(state.bosses.terry))return false;
+  }
+  if(Object.keys(state.worlds).some(id=>!['overworld','third-temple'].includes(id)||id===state.dimension))return false;
+  for(const [id,saved] of Object.entries(state.worlds)) {
+    if(!object(saved)||!object(saved.world)||saved.world.temples!==undefined
+      ||!validateWorld(saved.world,id==='third-temple')||!validDrops(saved.drops))return false;
+  }
+  if(state.dimension==='third-temple'&&!state.worlds.overworld)return false;
+  return Object.values(state.returns).every(places=>object(places)&&Object.entries(places).every(([id,at])=>
+    ['overworld','third-temple'].includes(id)&&point(at)&&(at.bedSpawn===null||cell(at.bedSpawn))));
+}
+function validDrops(drops) {
+  return object(drops)&&nonnegative(drops.time)&&whole(drops.serial)
+    &&array(drops.piles,pile=>point(pile)&&has(pile,velocity,Number.isFinite)&&ITEMS.has(pile.item)
+      &&countText(pile.count)&&object(pile.stackData)
+      &&array(pile.lots,lot=>object(lot)&&countText(lot.count)&&nonnegative(lot.expires)&&nonnegative(lot.pickup)));
+}
+function validateWorld(world, voidWorld=false) {
   return Object.hasOwn(WORLD_TYPES, world.type)
     && (world.type==='generated' ? typeof world.seed==='string' && Boolean(world.seed.trim()) : world.seed===null)
     && object(world.terrain) && Number.isSafeInteger(world.terrain.baseY)
     && array(world.terrain.layers, id=>BLOCK_TYPES.has(id))
-    && (world.type==='generated' ? world.terrain.layers.length===0 : world.terrain.layers.length>0)
+    && (world.type==='generated' ? world.terrain.layers.length===0 : world.terrain.layers.length>0 || voidWorld || world.temples?.dimension==='third-temple')
+    && validateTemples(world.temples)
     && rulesAreValid(world) && whole(world.difficulty) && Boolean(DIFFICULTIES[world.difficulty]) && whole(world.dayTime)
     && array(world.edits, edit=>cell(edit) && (edit.id===null || BLOCK_TYPES.has(edit.id)) && object(edit.state)
       && (edit.furnace===undefined || edit.id==='furnace' && furnace(edit.furnace))

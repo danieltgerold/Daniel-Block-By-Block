@@ -42,7 +42,7 @@ test('summoned Verity has a forward-facing sphere and an axis-aligned unit F3+B 
   }
   assert.ok(enabled);
 
-  assert.deepEqual(commandCompletions('/summon ver'),['/summon verity ']);
+  assert.deepEqual(commandCompletions('/summon ver'),['/summon verity ', '/summon verity.boss ']);
   const replies = [];
   applyCommand({ controller, reply:message=>replies.push(message) },'/summon verity');
   assert.deepEqual(replies,['Summoned Verity.']);

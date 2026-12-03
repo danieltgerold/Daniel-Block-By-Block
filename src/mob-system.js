@@ -1,4 +1,5 @@
 import { EntityBuckets } from './entity-buckets.js';
+import { VERITY_BOSS, TERRY_BOSS } from './temple-bosses.js';
 import { hasGrowingLight } from './world-light.js';
 import { COW, SHEEP } from './animals.js';
 import { SKELETON } from './skeleton.js';
@@ -34,7 +35,7 @@ const VERITY = Object.freeze({
   tick: tickGroundMob,
 });
 const HOSTILES = [ZOMBIE, SKELETON, BOOMER, SPIDER, ENDERMAN];
-const TYPES = new Map([...PASSIVES, ...HOSTILES, JENNY, VERITY].map(type => [type.id, type]));
+const TYPES = new Map([...PASSIVES, ...HOSTILES, JENNY, VERITY, VERITY_BOSS, TERRY_BOSS].map(type => [type.id, type]));
 export const MOB_TYPES = [...TYPES.keys()];
 const AXES = ['x', 'y', 'z'];
 export const MOB_SIMULATION_RANGE = 128;
@@ -109,7 +110,7 @@ export class LivingMob {
     for (const key of ['gear','eggTimer','effect','carried']) {
       if (this[key] !== undefined) fuseState[key] = this[key];
     }
-    return { id, type: this.definition.id, x, y, z, yaw, health, baby, growthTicks, deathTicks, vx, vy, vz, launched, loveTicks, breedingCooldown, burnTicks:this.burnTicks, burnPulse:this.burnPulse, woolColor:this.woolColor, sheared:this.sheared, grazeTicks:this.grazeTicks, helmet:this.helmet, lastPlayerHit:Number.isFinite(this.lastPlayerHit) ? this.lastPlayerHit : null, ...fuseState };
+    return { id, type: this.definition.id, bossState:this.bossState, bossHome:this.bossHome, x, y, z, yaw, health, baby, growthTicks, deathTicks, vx, vy, vz, launched, loveTicks, breedingCooldown, burnTicks:this.burnTicks, burnPulse:this.burnPulse, woolColor:this.woolColor, sheared:this.sheared, grazeTicks:this.grazeTicks, helmet:this.helmet, lastPlayerHit:Number.isFinite(this.lastPlayerHit) ? this.lastPlayerHit : null, ...fuseState };
   }
   eyesObstructed(world) {
     const y = Math.floor(this.y + (this.definition.eyeHeight ?? this.height * .85)), radius = this.width * .25;
@@ -148,7 +149,9 @@ export class LivingMob {
       this.walkAmount *= .6;
       return;
     }
-    if (isCompanion(this)) system.companions.tick(this,system);
+    if (isCompanion(this) && system.world.temples?.jenny===this.id && system.world.temples.dimension==='overworld') {
+      this.vx=this.vz=0;moveLivingMob(system.world,this);
+    } else if (isCompanion(this)) system.companions.tick(this,system);
     else this.definition.tick(this, system);
     const travel = Math.hypot(this.x - this.previous.x, this.z - this.previous.z);
     this.walkAmount += (Math.min(travel * 4, 1) - this.walkAmount) * .4;
@@ -526,6 +529,14 @@ export class MobSystem {
       if (!definition?.companion || !validPosition(mob)) continue;
       const restored = new LivingMob(definition, mob.id, { x: mob.x, y: mob.y, z: mob.z }, mob);
       this.companions.restore(restored,mob.companionCarried);
+      Object.assign(restored,{bossState:mob.bossState,bossHome:mob.bossHome,gear:mob.gear,eggTimer:mob.eggTimer,effect:mob.effect,carried:mob.carried});
+      if (definition === BOOMER && restored.alive) {
+        restored.fuse = Math.max(0, Math.min(29, Math.trunc(mob.fuse) || 0));
+        restored.forcedFuse = Boolean(mob.forcedFuse);
+        restored.swelling = Boolean(mob.swelling);
+        restored.air = mob.air ?? 300;
+        restored.previous = restored.pose();
+      }
       restored.grounded = this.world.isSupported(restored, restored.width / 2);
       this.entities.push(restored);
       this.serial = Math.max(this.serial, mob.id);

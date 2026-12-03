@@ -1,3 +1,4 @@
+import { TEMPLE_ITEMS } from './temple-content.js';
 export const ITEMS = new Map();
 export let itemRegistryVersion = 0;
 import { BLOCK_TYPES, onBlockTypeRegistered } from './block-types.js';
@@ -82,6 +83,7 @@ for (const [id,name] of [['bow','Bow'],['arrow','Arrow'],['string','String'],['f
   registerItem({id,name,maxStack:bow?1:64,model:'flat',display:'item',texture:id,icon:textureIcon(id),
     creativeCategory:bow?'tools':'materials', ...(bow ? {durability:384,durabilityOffset:0,use:'bow'} : {})});
 }
+for (const item of TEMPLE_ITEMS) registerItem({ ...item, maxStack:1, model:'flat', display:'item', icon:textureIcon(item.texture), creativeCategory:'materials' });
 export const HOTBAR = Array.from({ length: 9 }, (_, i) => i);
 for(const [,name,color,,,id] of MINERALS)registerItem({id,name,color,maxStack:64,model:'flat',display:'item',texture:id,icon:textureIcon(id),creativeKind:'mineral',creativeCategory:'materials'});
 for (const ingredient of NETHER_INGREDIENTS) registerItem({

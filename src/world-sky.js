@@ -69,7 +69,7 @@ export class WorldSky {
     this.skyScene = new THREE.Scene();
     this.skyScene.add(this.root);
   }
-  update(clock, camera) {
+  update(clock, camera, dimension) {
     const angle = clock.phase / DAY_LENGTH * TAU;
     const altitude = Math.sin(angle), east = Math.cos(angle);
     const day = smooth(altitude, -.12, .3);
@@ -88,6 +88,10 @@ export class WorldSky {
     blendColor(this.scene.fog.color, fog, day, twilight);
     this.brightness = .18 + day * .82 + twilight * .08 * (1 - day);
     this.skyLoss = nightSkyLoss(clock.phase);
+    if(dimension==='third-temple') {
+      this.colors.horizon.value.set('#0000aa');this.colors.zenith.value.set('#0000aa');this.scene.fog.color.set('#0000aa');
+      this.sun.visible=this.moon.visible=this.stars.visible=false;this.brightness=1;this.skyLoss=0;
+    }
     setSkyLoss(this.skyLoss);
   }
 }

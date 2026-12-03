@@ -1,3 +1,5 @@
+import { installTemples, travelTemple } from '../src/temple-progression.js';
+import { VoxelWorld } from '../src/voxel-world.js';
 import { BlockBreaking } from '../src/block-breaking.js';
 import { BlockPlacement } from '../src/block-placement.js';
 import { takePlayerHit } from '../src/armor-combat.js';
@@ -45,7 +47,7 @@ function playerPose(member) {
 
 function mobPose(mob) {
   const {id,baby,sheared,woolColor,burnTicks,hurtTicks,health,gear,swelling,carried,effect,bodyPitch}=mob;
-  return {id,type:mob.definition.id,baby,sheared,woolColor,burnTicks,hurtTicks,health,gear,swelling,carried,effect,bodyPitch,...mob.pose()};
+  return {id,type:mob.definition.id,bossState:mob.bossState,bossHome:mob.bossHome,baby,sheared,woolColor,burnTicks,hurtTicks,health,gear,swelling,carried,effect,bodyPitch,...mob.pose()};
 }
 
 function dropPose(pile) {
@@ -56,7 +58,9 @@ export class HostedSimulation {
     this.state=state;
     const restored=restoreWorld(state.snapshot);
     this.world=restored.world; this.drops=restored.controller.drops;
+    installTemples(this.world);
     this.world.onlineSimulation=true;
+    this.world.onTempleMessage=(controller,message)=>{const member=[...this.members.values()].find(m=>m.controller===controller);if(member)this.reply(member,message);};
     this.tickId=state.tick??0;
     this.epochPrefix=crypto.randomUUID().slice(0,8);this.motionSerial=0;
     this.members=new Map();
@@ -258,7 +262,8 @@ export class HostedSimulation {
   }
 
   worldRules() {
-    return {difficulty:this.world.difficulty,raining:this.world.raining,
+    const {worlds,returns,...temples}=this.world.temples??{};
+    return {temples,difficulty:this.world.difficulty,raining:this.world.raining,
       ...Object.fromEntries(Object.keys(WORLD_RULE_DEFAULTS).map(key=>[key,this.world[key]]))};
   }
 
@@ -452,6 +457,10 @@ export class HostedSimulation {
     }
     this.actor=null;
     this.world.step(.05);
+    if(this.world.templeTravel && travelTemple(this.world,[...this.members.values()].map(m=>m.controller),options=>new VoxelWorld(options))) {
+      this.edits.clear();this.events.length=0;
+      for(const m of this.members.values()){this.mode(m,'ready');this.resetMotion(m);if(m.online)this.baseline(m);}
+    }
     this.drops.step(null,{collectors:players.filter(m=>!m.controller.vitals.dead).map(({controller})=>controller)});
     if(this.tickId%2===0)this.snapshotDue=true;
     if(publish)this.flushSnapshots();

@@ -40,7 +40,7 @@ export function defaultSkin() {
   return pixels;
 }
 
-function presetPixels(id) {
+export function presetPixels(id) {
   if (id === DEFAULT_PRESET) return defaultSkin();
   const { palette, parts } = PLAYER_SKIN_ART[id];
   const pixels = new Uint32Array(SKIN_ATLAS_SIZE ** 2);

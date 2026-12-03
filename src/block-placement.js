@@ -1,3 +1,4 @@
+import { talkTemple, useTemple } from './temple-progression.js';
 // Registered blocks share a placement transaction. All placement paths share
 // this transaction so invalid attempts never edit terrain or request a swing.
 import { useArmor } from './armor-combat.js';
@@ -67,7 +68,7 @@ export class BlockPlacement {
     const use = { hand, slot, stack, item };
     if (world.boats?.entities.size || world.mobs?.entities.some(isCompanion)) {
       const target = controller.melee.target(yaw, pitch, { reach:controller.effective.reach });
-      if (isCompanion(target) && this.onTalk(target)) { this.release(true); return true; }
+      if (isCompanion(target) && (talkTemple(controller,target) || this.onTalk(target))) { this.release(true); return true; }
       if (world.boats?.entities.has(target)) {
         if (controller.player.crouching || !world.boats.board(target, controller)) return false;
         this.release(true);
@@ -86,6 +87,7 @@ export class BlockPlacement {
       return farm.success;
     }
     const block = hit && world.blockAt(hit.x, hit.y, hit.z);
+    if (useTemple(controller,block)) { this.release(true); return true; }
     const secondary = controller.player.crouching && item?.use === 'place';
     if (block?.definition.interaction === 'door' && !secondary) {
       world.toggleDoor(block);
