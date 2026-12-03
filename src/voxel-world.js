@@ -521,9 +521,9 @@ export class VoxelWorld {
       if (this.doDaylightCycle) this.clock.tick();
       this.batchEdits(()=>{
         // Large edits can activate thousands of fluid cells. Keep their order
-        // across subsequent online ticks instead of processing one huge batch.
-        this.fluids.tick(this.onlineSimulation?256:Infinity);
-        this.lava.tick(this.onlineSimulation?128:Infinity);
+        // across subsequent ticks in either mode instead of processing one huge batch.
+        this.fluids.tick(this.onlineSimulation?256:512);
+        this.lava.tick(this.onlineSimulation?128:256);
         this.fire.tick();
       });
       this.light.tick(this.onlineSimulation?1000:2500);

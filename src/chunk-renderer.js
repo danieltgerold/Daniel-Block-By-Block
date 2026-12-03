@@ -40,6 +40,7 @@ export class ChunkRenderer {
     this.workerMeshes=workerMeshes;
     this.frame=0;this.jobSerial=0;
     this.chunks=new Map();
+    this.pendingLight=new Map();
     this.candidates=new Map();
     this.visibleCandidates=[];
     this.frustum=new THREE.Frustum();
@@ -180,7 +181,7 @@ export class ChunkRenderer {
     return this.applyTerrain(cx,cz,level,entry,data,bounds);
   }
 
-  applyTerrain(cx,cz,level,entry,data,bounds) {
+  applyTerrain(cx,cz,level,entry,data,bounds,lightRevision=this.world.light.revision) {
     const started=performance.now();
     const attributes=attributesFor(data);
     attributes.tile=new THREE.BufferAttribute(data.tiles,4);
@@ -194,7 +195,7 @@ export class ChunkRenderer {
     }
     for(const old of entry.terrain)disposeMesh(old);
     Object.assign(entry,{terrain,mesh:terrain[0]??null,level,terrainQuads:data.quads,
-      terrainDirty:false,urgent:false,terrainLightRevision:this.world.light.revision});
+      terrainDirty:false,urgent:false,terrainLightRevision:lightRevision});
     const bytes=Object.values(attributes).reduce((sum,attr)=>sum+attr.array.byteLength,0);
     this.stats.uploadMs+=performance.now()-started;
     return bytes+terrain.reduce((sum,mesh)=>sum+mesh.geometry.index.array.byteLength,0);
@@ -208,7 +209,7 @@ export class ChunkRenderer {
     return this.applyWater(cx,cz,entry,liquids,bounds);
   }
 
-  applyWater(cx,cz,entry,liquids,bounds) {
+  applyWater(cx,cz,entry,liquids,bounds,lightRevision=this.world.light.revision) {
     const started=performance.now();
     let bytes=0;
     entry.waterQuads=0;
@@ -229,7 +230,7 @@ export class ChunkRenderer {
       entry.waterQuads+=(data?.indices.length??0)/6;
     }
     entry.waterDirty=false;
-    entry.waterLightRevision=this.world.light.revision;
+    entry.waterLightRevision=lightRevision;
     this.stats.uploadMs+=performance.now()-started;
     return bytes;
   }
@@ -318,17 +319,30 @@ export class ChunkRenderer {
     this.needsCulling=false;
   }
 
+  collectLightChanges() {
+    for (const [id,revision] of this.world.light.takeDirty()) {
+      if(this.chunks.has(id))this.pendingLight.set(id,revision);
+    }
+    for (const [id,revision] of this.pendingLight) {
+      const entry=this.chunks.get(id);
+      if (!entry) {this.pendingLight.delete(id);continue;}
+      // Coalesce diffusion waves. Rebuilding on every intermediate light tick
+      // repeatedly cancels mesh jobs and uploads buffers that immediately age.
+      // Keep the old visible mesh until the surrounding light frontier settles.
+      if (!this.world.light.readyAt(entry.cx*CHUNK_SIZE,entry.cz*CHUNK_SIZE)) continue;
+      this.pendingLight.delete(id);
+      if (entry.terrainLightRevision<revision || entry.job?.terrain) this.markTerrain(entry);
+      if (entry.waterLightRevision<revision && entry.hasLiquid || entry.job?.water) this.markWater(entry);
+    }
+  }
+
   update(camera,center=camera.position,{ workScale = 1 } = {}) {
     const started=performance.now();
     this.stats.buildMs=this.stats.prepareMs=this.stats.uploadMs=0;
     this.frame++;
-    for (const [id,revision] of this.world.light.takeDirty()) {
-      const entry=this.chunks.get(id);
-      if (!entry) continue;
-      if (entry.terrainLightRevision<revision || entry.job?.terrain) this.markTerrain(entry);
-      if (entry.waterLightRevision<revision && entry.hasLiquid || entry.job?.water) this.markWater(entry);
-    }
+    this.collectLightChanges();
     if (this.terrainLayers!==this.world.layers || this.terrainBaseY!==this.world.baseY) {
+      this.pendingLight.clear();
       this.terrainLayers=this.world.layers;
       this.terrainBaseY=this.world.baseY;
       this.centerX=undefined;
@@ -439,8 +453,8 @@ export class ChunkRenderer {
         this.setVisible(entry,item.visible);
         if(!item.visible)continue;
       }
-      if(terrainValid&&solid)bytes+=this.applyTerrain(item.x,item.z,job.level,entry,solid,bounds);
-      if(waterValid&&liquid)bytes+=this.applyWater(item.x,item.z,entry,liquid,bounds);
+      if(terrainValid&&solid)bytes+=this.applyTerrain(item.x,item.z,job.level,entry,solid,bounds,job.lightRevision);
+      if(waterValid&&liquid)bytes+=this.applyWater(item.x,item.z,entry,liquid,bounds,job.lightRevision);
       this.stats.buildMs+=buildMs;
       this.stats.prepareMs+=preparedMs+syncMs;
       uploaded++;
@@ -460,7 +474,7 @@ export class ChunkRenderer {
           this.updateDetail(entry,item.order);
         }
         entry.job={id:++this.jobSerial,item,entry,x:item.x,z:item.z,level:item.level,terrain,water,
-          terrainVersion:entry.terrainVersion,waterVersion:entry.waterVersion};
+          terrainVersion:entry.terrainVersion,waterVersion:entry.waterVersion,lightRevision:this.world.light.revision};
         this.pool.start(entry.job);
       }
     }
@@ -487,6 +501,7 @@ export class ChunkRenderer {
   }
 
   release(id,entry) {
+    this.pendingLight.delete(id);
     for (const mesh of entry.terrain) disposeMesh(mesh);
     if (entry.waterMesh) disposeMesh(entry.waterMesh);
     if (entry.lavaMesh) disposeMesh(entry.lavaMesh);

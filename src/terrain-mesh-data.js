@@ -5,7 +5,13 @@ import { terrainTile } from './terrain-tiles.js';
 const attributes=['positions','normals','uvs','colors','lights','tints'];
 function packAttributes(data) {
   const result={};
-  for(const field of attributes)if(data[field])result[field]=new Float32Array(data[field]);
+  for(const field of attributes)if(data[field]){
+    // Voxel face normals are signed unit axes. WebGL converts signed bytes to
+    // floats without normalization, preserving -1/0/1 exactly at 1/4 the size.
+    // Keep arbitrary future normals in float buffers rather than quantizing.
+    const Type=field==='normals'&&data[field].every(n=>n===0||n===1||n===-1)?Int8Array:Float32Array;
+    result[field]=new Type(data[field]);
+  }
   return result;
 }
 
