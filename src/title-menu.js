@@ -342,6 +342,7 @@ export class TitleMenu {
       const session = createLocalWorld({ name: fields.name.value, type: fields.type.value, gameMode: fields.gameMode.value,
         seed:fields.seed.value, difficulty:Number(fields.difficulty.value), dayTime:fields.dayTime.valueAsNumber,
         rules:this.readRules(fields) });
+      session.world.mobs.spawnStartingCompanions(session.controller.player);
       const snapshot=captureWorld(session);
       const record = await this.store.create(this.slot, snapshot);
       if(this.hosting) await this.onHost(record,snapshot);

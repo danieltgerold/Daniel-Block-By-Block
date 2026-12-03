@@ -275,6 +275,25 @@ export class MobSystem {
     if (!this.player || (this.world.getPlayers?.()??[this.player]).some(player=>withinRange(mob,player))) this.active.push(mob);
     return mob;
   }
+  spawnStartingCompanions(origin) {
+    const { world } = this;
+    for (const [type, side] of [[JENNY, -1], [VERITY, 1]]) {
+      // Start on opposite sides in front of the player's default view.
+      search: for (let radius = 2; radius <= 10; radius++) {
+        for (let dz = -radius; dz <= radius; dz++) {
+          for (let dx = radius; dx >= -radius; dx--) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+            const x = Math.floor(origin.x) + dx * side;
+            const z = Math.floor(origin.z) + dz;
+            const surface = world.generator ? world.generator.surface(x, z) + 1 : origin.y;
+            if (Math.abs(surface - origin.y) > 4) continue;
+            const at = { x: x + .5, y: surface, z: z + .5 };
+            if (world.isSupported(at, type.width / 2) && this.spawn(type.id, at)) break search;
+          }
+        }
+      }
+    }
+  }
   summon(type, controller, at) {
     if (!at) {
       const player = controller.player, { yaw } = controller.getAim?.() ?? { yaw: player.animation.aimYaw };
