@@ -16,7 +16,7 @@ export class AdaptiveVisualQuality {
   resetTiming() {
     this.last=null;
     this.frameSeconds=1/this.target;
-    this.chunkPressure=this.lowFor=this.healthyFor=0;
+    this.chunkPressure=this.lowFor=this.severeFor=this.healthyFor=0;
   }
   recordFrame(time, { active=true, chunkMs=0, uploadBytes=0, drawCalls=0, renderMs=0,
     pixelRatio=1, renderDistance=10 } = {}) {
@@ -32,14 +32,38 @@ export class AdaptiveVisualQuality {
     // sustained slowness without chunk pressure is treated as fill-rate load.
     const heavyChunks=chunkMs>=4 || uploadBytes>=384*1024 || (drawCalls>=110 && renderMs>=4);
     this.chunkPressure+=(Number(heavyChunks)-this.chunkPressure)*weight;
+    this.severeFor=elapsed>=targetSeconds*1.65
+      ? this.severeFor+Math.min(elapsed,.10)
+      : Math.max(0,this.severeFor-elapsed*1.5);
     if (this.settleFor>0) { this.settleFor-=elapsed; return; }
-    this.lowFor=this.frameSeconds>targetSeconds*1.105 ? this.lowFor+elapsed : 0;
+    this.lowFor=this.frameSeconds>targetSeconds*1.105 && elapsed>targetSeconds*1.04
+      ? this.lowFor+Math.min(elapsed,.10)
+      : 0;
     this.healthyFor=this.frameSeconds<=targetSeconds*1.04 ? this.healthyFor+elapsed : 0;
-    if (this.lowFor>=1) this.adjust(this.lower(pixelRatio,renderDistance));
+    if (this.severeFor>=.35) this.adjust(this.lowerForSevereLag(pixelRatio,renderDistance));
+    else if (this.lowFor>=1) this.adjust(this.lower(pixelRatio,renderDistance));
     else if (this.healthyFor>=5 && this.changes.length) {
       this[this.changes.pop()]--;
       this.adjust(true);
     }
+  }
+  lowerForSevereLag(pixelRatio,renderDistance) {
+    const firstReduction=this.level===0;
+    const changesBefore=this.changes.length;
+    const scale=firstReduction ? .75 : .5;
+    const distance=firstReduction && this.chunkPressure<.35 ? 8 : firstReduction ? 6 : 4;
+    const minimums={
+      level:firstReduction ? 1 : 2,
+      resolutionSteps:Math.ceil((pixelRatio-scale)/.125),
+      distanceSteps:Math.ceil((renderDistance-distance)/2),
+    };
+    for (const [key,minimum] of Object.entries(minimums)) {
+      while (this[key]<minimum) {
+        this[key]++;
+        this.changes.push(key);
+      }
+    }
+    return this.changes.length!==changesBefore;
   }
   lower(pixelRatio,renderDistance) {
     const canReduceDistance=this.distance(renderDistance)>4;
@@ -53,7 +77,7 @@ export class AdaptiveVisualQuality {
     return true;
   }
   adjust(changed) {
-    this.lowFor=this.healthyFor=0;
+    this.lowFor=this.severeFor=this.healthyFor=0;
     if (changed) this.settleFor=1.25;
   }
 }
