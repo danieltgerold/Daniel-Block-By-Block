@@ -83,7 +83,7 @@ export function useTemple(controller,block) {
 
 // Called between simulation ticks, never inside a block or mob iteration.
 export function travelTemple(world,controllers,createWorld) {
-  const target=world.templeTravel,state=world.temples;
+  const target=world.templeTravel; let state=world.temples;
   world.templeTravel=null;
   if(!state||!['overworld',THIRD_TEMPLE].includes(target)||target===state.dimension||target===THIRD_TEMPLE&&!state.opened)return false;
   if(controllers.some(c=>c.vitals.dead)) {world.onTempleMessage?.(controllers[0],'Everyone must respawn before the party travels.');return false;}
@@ -96,20 +96,31 @@ export function travelTemple(world,controllers,createWorld) {
   });
   const {temples,player,...snapshot}=world.save();
   state.worlds[current]={world:snapshot,drops:controllers[0].drops.save()};
+  let destination;
   if(!state.worlds[target]) {
     const third=createWorld({layers:[],baseY:0});
     third.doMobSpawning=false;third.doDaylightCycle=false;third.clock.dayTime=6000;
     third.difficulty=world.difficulty;
     state.third=buildThirdTemple(third);
-    const boss=third.mobs.spawn('terry.boss',{...state.third.terry,x:.5,z:-12.5},{force:true});
-    state.bosses.terry=boss.id;
-    const {player:ignored,...saved}=third.save();
-    state.worlds[target]={world:saved,drops:{time:0,serial:0,piles:[]}};
+    if(!state.defeated.terry) {
+      const boss=third.mobs.spawn('terry.boss',{...state.third.terry,x:.5,z:-12.5},{force:true});
+      state.bosses.terry=boss.id;
+    }
+    const {temples:_,player:ignored,...saved}=third.save();
+    destination={world:saved,drops:{time:0,serial:0,piles:[]}};
+  } else {
+    destination=state.worlds[target];
   }
-  const destination=state.worlds[target];delete state.worlds[target];
   state.dimension=target;
   // The same VoxelWorld object keeps existing subscriptions and controller wiring.
   world.load({...destination.world,temples:state});
+  // Use the updated temples reference after load (world.load replaces the object).
+  state = world.temples;
+  // Spawn Terry fresh after load (MobSystem.load only restores companions).
+  if(target===THIRD_TEMPLE && !state.defeated.terry && !world.mobs.entities.some(m=>m.definition.id==='terry.boss')) {
+    const boss=world.mobs.spawn('terry.boss',{...state.third.terry,x:.5,z:-12.5},{force:true});
+    state.bosses.terry=boss.id;
+  }
   for(const {c,key,data,i} of players) {
     const arrival=state.returns[key][target]??(target===THIRD_TEMPLE?{...THIRD_ARRIVAL,x:THIRD_ARRIVAL.x+i*1.5,bedSpawn:null}:{...state.sites.verity,bedSpawn:null});
     c.loadPlayer({...data,...arrival,drops:destination.drops});
